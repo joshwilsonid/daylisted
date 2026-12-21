@@ -16,10 +16,10 @@ export function HeaderBar({ calendar, mode, onModeChange }: HeaderBarProps) {
     <header className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-3">
       <div className="mr-2 flex items-center gap-2">
         <div className="grid h-8 w-8 place-items-center rounded-lg bg-ink text-[11px] font-semibold tracking-wide text-surface">
-          DL
+          Ds
         </div>
         <div>
-          <div className="text-sm font-semibold tracking-tight">Dayline</div>
+          <div className="text-sm font-semibold tracking-tight">Daylisted</div>
           <div className="text-[11px] text-muted">Planned vs actual</div>
         </div>
       </div>

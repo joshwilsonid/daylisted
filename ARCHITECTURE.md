@@ -1,6 +1,6 @@
-# Dayline architecture
+# Daylisted architecture
 
-Dayline is a desktop-first calendar for planned vs actual time. The v1 prototype runs entirely in the browser: a local parser and coach work with no API key, and all data stays in `localStorage`.
+Daylisted is a desktop-first calendar for planned vs actual time. The v1 prototype runs entirely in the browser: a local parser and coach work with no API key, and all data stays in `localStorage`.
 
 ## Folder layout
 
@@ -62,7 +62,7 @@ const provider = createAiProvider({
 
 ## Persistence
 
-`src/storage/localStorageAdapter.ts` loads and saves `dayline.v1`. On first open it seeds today with a realistic sample day. **Clear sample** removes those blocks and does not seed again. **Load sample** restores them.
+`src/storage/localStorageAdapter.ts` loads and saves `daylisted.v1`. If that key is missing and an older `dayline.v1` document is present, it copies that document into `daylisted.v1` and removes the old key. On first open it seeds today with a realistic sample day. **Clear sample** removes those blocks and does not seed again. **Load sample** restores them.
 
 To move to SQLite, IndexedDB, or a server, replace the adapter and keep the `AppData` shape. A future Tauri/Electron wrap can keep the same UI and swap storage for a local database.
 

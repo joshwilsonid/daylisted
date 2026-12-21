@@ -39,7 +39,7 @@ export function CoachPanel({ calendar }: CoachPanelProps) {
         <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">Coach</div>
         <h2 className="text-lg font-semibold tracking-tight">Unstick me</h2>
         <p className="mt-1 text-sm text-muted">
-          Name the task you are avoiding. Dayline turns it into a 10-minute starter you can drop on the timeline.
+          Name the task you are avoiding. Daylisted turns it into a 10-minute starter you can drop on the timeline.
         </p>
       </div>
 

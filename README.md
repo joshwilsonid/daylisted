@@ -1,4 +1,4 @@
-# Dayline
+# Daylisted
 
 Desktop-first calendar for moving from inaction to action. Plan the day, log what actually happened, and use a local coach to start the next 10 minutes.
 

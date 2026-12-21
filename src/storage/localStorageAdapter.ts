@@ -2,7 +2,8 @@ import { createSampleDay } from '../domain/seed'
 import { todayISO } from '../domain/time'
 import type { AppData } from '../domain/types'
 
-export const STORAGE_KEY = 'dayline.v1'
+export const STORAGE_KEY = 'daylisted.v1'
+export const LEGACY_STORAGE_KEY = 'dayline.v1'
 
 export function emptyData(): AppData {
   return {
@@ -24,9 +25,12 @@ function isAppData(value: unknown): value is AppData {
   return data.version === 1 && Array.isArray(data.blocks) && typeof data.reflections === 'object'
 }
 
-export function loadData(storage: Pick<Storage, 'getItem'> = localStorage): AppData | null {
+type ReadableStorage = Pick<Storage, 'getItem'>
+type WritableStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+
+function readStored(storage: ReadableStorage, key: string): AppData | null {
   try {
-    const raw = storage.getItem(STORAGE_KEY)
+    const raw = storage.getItem(key)
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
     return isAppData(parsed) ? parsed : null
@@ -35,23 +39,34 @@ export function loadData(storage: Pick<Storage, 'getItem'> = localStorage): AppD
   }
 }
 
+export function loadData(storage: ReadableStorage = localStorage): AppData | null {
+  return readStored(storage, STORAGE_KEY) ?? readStored(storage, LEGACY_STORAGE_KEY)
+}
+
 export function saveData(data: AppData, storage: Pick<Storage, 'setItem'> = localStorage): void {
   storage.setItem(STORAGE_KEY, JSON.stringify(data))
 }
 
-export function loadOrSeed(storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage, now = new Date()): AppData {
-  const existing = loadData(storage)
-  if (existing) {
-    if (!existing.sampleSeeded && !existing.sampleCleared && existing.blocks.length === 0) {
-      const seeded: AppData = {
-        ...existing,
-        blocks: createSampleDay(todayISO(now), now),
-        sampleSeeded: true,
-      }
-      saveData(seeded, storage)
-      return seeded
-    }
-    return existing
+function withSampleIfNeeded(data: AppData, storage: WritableStorage, now: Date): AppData {
+  if (data.sampleSeeded || data.sampleCleared || data.blocks.length > 0) return data
+  const seeded: AppData = {
+    ...data,
+    blocks: createSampleDay(todayISO(now), now),
+    sampleSeeded: true,
+  }
+  saveData(seeded, storage)
+  return seeded
+}
+
+export function loadOrSeed(storage: WritableStorage = localStorage, now = new Date()): AppData {
+  const current = readStored(storage, STORAGE_KEY)
+  if (current) return withSampleIfNeeded(current, storage, now)
+
+  const legacy = readStored(storage, LEGACY_STORAGE_KEY)
+  if (legacy) {
+    saveData(legacy, storage)
+    storage.removeItem(LEGACY_STORAGE_KEY)
+    return withSampleIfNeeded(legacy, storage, now)
   }
 
   const seeded: AppData = {
