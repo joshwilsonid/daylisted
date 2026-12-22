@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createAiProvider, syncProviderBlocks } from '../ai/createProvider'
+import { createHttpLlmClient } from '../ai/httpLlmClient'
+import {
+  fetchModelStatus,
+  readSavedModelChoice,
+  resolveModelChoice,
+  saveModelChoice,
+  type HostedModelOption,
+  type ModelChoice,
+} from '../ai/modelStatus'
 import type { CoachResult, ParsedBlockDraft } from '../ai/types'
 import {
   actualForPlanned,
@@ -33,7 +42,33 @@ export function useCalendar() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const [now, setNow] = useState(() => new Date())
-  const provider = useMemo(() => createAiProvider(), [])
+  const [hostedModels, setHostedModels] = useState<HostedModelOption[]>([])
+  const [modelChoice, setModelChoiceState] = useState<ModelChoice>('local')
+  const selectedHosted = hostedModels.find((model) => model.id === modelChoice) ?? null
+  const provider = useMemo(() => {
+    if (!selectedHosted) return createAiProvider()
+    return createAiProvider({
+      llm: createHttpLlmClient(selectedHosted.id),
+      label: selectedHosted.label,
+    })
+  }, [selectedHosted])
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchModelStatus().then((status) => {
+      if (cancelled) return
+      setHostedModels(status.models)
+      setModelChoiceState(resolveModelChoice(readSavedModelChoice(), status.models))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const setModelChoice = useCallback((choice: ModelChoice) => {
+    setModelChoiceState(choice)
+    saveModelChoice(choice)
+  }, [])
 
   useEffect(() => {
     saveData(data)
@@ -291,6 +326,9 @@ export function useCalendar() {
     currentMinutes,
     toast,
     provider,
+    hostedModels,
+    modelChoice,
+    setModelChoice,
     addBlock,
     addQuickBlock,
     patchBlock,

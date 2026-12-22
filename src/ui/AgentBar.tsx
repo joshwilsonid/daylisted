@@ -22,11 +22,6 @@ interface ChatMessage {
   text: string
 }
 
-const MODELS = [
-  { id: 'local', label: 'Local coach', detail: 'On this device' },
-  { id: 'llm', label: 'LLM provider', detail: 'Plug in later', disabled: true },
-] as const
-
 export function AgentBar({ calendar }: AgentBarProps) {
   const [listening, setListening] = useState(false)
   const [dictating, setDictating] = useState(false)
@@ -348,7 +343,13 @@ export function AgentBar({ calendar }: AgentBarProps) {
             data-testid="nl-input"
             rows={1}
             className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[17px] leading-6 text-ink outline-none placeholder:text-[#9a958c]"
-            placeholder={listening || dictating ? 'Listening…' : 'Ask Daylisted to plan, log, or unstick'}
+            placeholder={
+              listening || dictating
+                ? 'Listening…'
+                : busy
+                  ? 'Working…'
+                  : 'Ask Daylisted to plan, log, or unstick'
+            }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
@@ -412,23 +413,52 @@ export function AgentBar({ calendar }: AgentBarProps) {
                 }}
               >
                 <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
-                Local coach
+                {modelLabel(calendar)}
                 <ChevronIcon />
               </button>
               {modelOpen ? (
                 <div className="absolute bottom-11 right-0 z-30 w-56 rounded-2xl border border-line bg-white p-1 shadow-lg">
-                  {MODELS.map((model) => (
+                  <button
+                    type="button"
+                    className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper"
+                    data-testid="agent-model-local"
+                    onClick={() => {
+                      calendar.setModelChoice('local')
+                      setModelOpen(false)
+                    }}
+                  >
+                    <span className="text-sm">Local coach{calendar.modelChoice === 'local' ? ' · Selected' : ''}</span>
+                    <span className="text-xs text-muted">On this device</span>
+                  </button>
+                  {calendar.hostedModels.map((model) => (
                     <button
                       key={model.id}
                       type="button"
-                      disabled={'disabled' in model && model.disabled}
-                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper disabled:opacity-50"
-                      onClick={() => setModelOpen(false)}
+                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper"
+                      data-testid={`agent-model-${model.id}`}
+                      onClick={() => {
+                        calendar.setModelChoice(model.id)
+                        setModelOpen(false)
+                      }}
                     >
-                      <span className="text-sm">{model.label}</span>
+                      <span className="text-sm">
+                        {model.label}
+                        {calendar.modelChoice === model.id ? ' · Selected' : ''}
+                      </span>
                       <span className="text-xs text-muted">{model.detail}</span>
                     </button>
                   ))}
+                  {calendar.hostedModels.length === 0 ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left disabled:opacity-50"
+                      data-testid="agent-model-hosted"
+                    >
+                      <span className="text-sm">Smarter model</span>
+                      <span className="text-xs text-muted">Add an OpenAI or Anthropic key</span>
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -463,6 +493,11 @@ export function AgentBar({ calendar }: AgentBarProps) {
       </div>
     </div>
   )
+}
+
+function modelLabel(calendar: CalendarController): string {
+  if (calendar.modelChoice === 'local') return 'Local coach'
+  return calendar.hostedModels.find((model) => model.id === calendar.modelChoice)?.label ?? 'Local coach'
 }
 
 function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {

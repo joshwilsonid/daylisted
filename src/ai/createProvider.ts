@@ -4,10 +4,11 @@ import type { AiProvider, LlmClient } from './types'
 
 export interface CreateProviderOptions {
   llm?: LlmClient
+  label?: string
 }
 
 export function createAiProvider(options: CreateProviderOptions = {}): AiProvider {
-  if (options.llm) return new LlmAiProvider(options.llm)
+  if (options.llm) return new LlmAiProvider(options.llm, undefined, options.label)
   return new LocalAiProvider()
 }
 

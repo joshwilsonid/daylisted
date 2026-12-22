@@ -26,13 +26,14 @@ function asTrack(value: unknown): Track | null {
 
 export class LlmAiProvider implements AiProvider {
   readonly id = 'llm'
-  readonly label = 'LLM provider with local fallback'
+  readonly label: string
   private readonly fallback: LocalAiProvider
   private readonly llm: LlmClient
 
-  constructor(llm: LlmClient, fallback = new LocalAiProvider()) {
+  constructor(llm: LlmClient, fallback = new LocalAiProvider(), label = 'Hosted model with local fallback') {
     this.llm = llm
     this.fallback = fallback
+    this.label = label
   }
 
   setBlocks(blocks: Parameters<LocalAiProvider['setBlocks']>[0]): void {
