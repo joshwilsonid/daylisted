@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { classifyUtterance, findPlannedTitle } from '../ai/agent'
 import type { CoachResult } from '../ai/types'
 import { formatClock } from '../domain/time'
@@ -16,19 +16,33 @@ interface ReflectionSession {
   index: number
 }
 
+interface ChatMessage {
+  id: number
+  role: 'user' | 'agent'
+  text: string
+}
+
+const MODELS = [
+  { id: 'local', label: 'Local coach', detail: 'On this device' },
+  { id: 'llm', label: 'LLM provider', detail: 'Plug in later', disabled: true },
+] as const
+
 export function AgentBar({ calendar }: AgentBarProps) {
   const [listening, setListening] = useState(false)
-  const [typing, setTyping] = useState(() => getSpeechRecognition() == null)
+  const [dictating, setDictating] = useState(false)
   const [draft, setDraft] = useState('')
-  const [transcript, setTranscript] = useState('')
-  const [reply, setReply] = useState('Tap the mic and tell me what to plan, log, or unstick.')
   const [busy, setBusy] = useState(false)
-  const [voiceAvailable] = useState(() => getSpeechRecognition() != null)
   const [pendingCoach, setPendingCoach] = useState<CoachResult | null>(null)
   const [reflection, setReflection] = useState<ReflectionSession | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [plusOpen, setPlusOpen] = useState(false)
+  const [modelOpen, setModelOpen] = useState(false)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const finalTranscriptRef = useRef('')
   const speakRepliesRef = useRef(true)
+  const threadRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<HTMLFormElement>(null)
+  const nextId = useRef(1)
 
   useEffect(() => {
     return () => {
@@ -37,8 +51,41 @@ export function AgentBar({ calendar }: AgentBarProps) {
     }
   }, [])
 
+  useEffect(() => {
+    if (!plusOpen && !modelOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (target instanceof Node && composerRef.current?.contains(target)) {
+        const element = target instanceof Element ? target : target.parentElement
+        if (element?.closest('[data-menu-root]')) return
+      }
+      setPlusOpen(false)
+      setModelOpen(false)
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPlusOpen(false)
+        setModelOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [plusOpen, modelOpen])
+
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight })
+  }, [messages, pendingCoach])
+
+  function pushMessage(role: ChatMessage['role'], text: string) {
+    setMessages((current) => [...current, { id: nextId.current++, role, text }])
+  }
+
   function say(text: string, fromVoice: boolean) {
-    setReply(text)
+    pushMessage('agent', text)
     if (fromVoice && speakRepliesRef.current) speak(text)
   }
 
@@ -46,7 +93,9 @@ export function AgentBar({ calendar }: AgentBarProps) {
     const text = raw.trim()
     if (!text || busy) return
     setBusy(true)
-    setTranscript(text)
+    setPlusOpen(false)
+    setModelOpen(false)
+    pushMessage('user', text)
     try {
       if (reflection) {
         await continueReflection(text, fromVoice)
@@ -174,15 +223,15 @@ export function AgentBar({ calendar }: AgentBarProps) {
     say(reflection.questions[nextIndex] ?? 'Anything else?', fromVoice)
   }
 
-  function startListening() {
+  function startRecognition(mode: 'dictate' | 'voice') {
     const Recognition = getSpeechRecognition()
     if (!Recognition) {
-      setTyping(true)
       say('Voice is not available in this browser. Type instead.', false)
       return
     }
 
     stopSpeaking()
+    recognitionRef.current?.abort()
     const recognition = new Recognition()
     recognition.continuous = false
     recognition.interimResults = true
@@ -198,63 +247,77 @@ export function AgentBar({ calendar }: AgentBarProps) {
         else interim += piece
       }
       if (finalText) finalTranscriptRef.current = `${finalTranscriptRef.current} ${finalText}`.trim()
-      setTranscript((finalTranscriptRef.current || interim).trim())
+      const heard = (finalTranscriptRef.current || interim).trim()
+      if (mode === 'dictate') setDraft(heard)
     }
     recognition.onerror = (event) => {
       setListening(false)
+      setDictating(false)
       if (event.error === 'not-allowed') {
-        setTyping(true)
         say('Microphone permission was blocked. You can type instead.', false)
         return
       }
       if (event.error !== 'aborted' && event.error !== 'no-speech') {
-        say('I could not hear that. Try the mic again, or type.', false)
+        say('I could not hear that. Try again, or type.', false)
       }
     }
     recognition.onend = () => {
       setListening(false)
+      setDictating(false)
       const heard = finalTranscriptRef.current.trim()
-      if (heard) void handleUtterance(heard, true)
+      if (mode === 'voice' && heard) void handleUtterance(heard, true)
+      if (mode === 'dictate' && heard) setDraft(heard)
     }
     recognitionRef.current = recognition
-    setListening(true)
-    setTranscript('')
+    setListening(mode === 'voice')
+    setDictating(mode === 'dictate')
     recognition.start()
   }
 
-  function stopListening() {
+  function stopRecognition() {
     recognitionRef.current?.stop()
   }
 
-  function onTypeSubmit(event: FormEvent) {
+  function onSubmit(event: FormEvent) {
     event.preventDefault()
     void handleUtterance(draft, false)
   }
 
+  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      void handleUtterance(draft, false)
+    }
+  }
+
+  const latestAgent = [...messages].reverse().find((message) => message.role === 'agent')
+
   return (
-    <div className="border-t border-line bg-surface px-4 py-3" data-testid="agent-bar">
-      <div className="mx-auto flex max-w-5xl flex-col gap-2">
-        <div className="flex items-start gap-3">
-          <button
-            type="button"
-            className={`grid h-14 w-14 shrink-0 place-items-center rounded-full text-sm font-semibold text-white shadow-sm ${
-              listening ? 'bg-now' : 'bg-accent'
-            }`}
-            onClick={() => (listening ? stopListening() : startListening())}
-            aria-label={listening ? 'Stop listening' : 'Talk to Daylisted'}
-            data-testid="agent-mic"
+    <div className="bg-paper px-4 pb-4 pt-2" data-testid="agent-bar">
+      <div className="mx-auto flex max-w-3xl flex-col gap-2">
+        {messages.length > 0 ? (
+          <div
+            ref={threadRef}
+            className="flex max-h-40 flex-col gap-1.5 overflow-auto rounded-2xl border border-line bg-surface px-3 py-2"
+            data-testid="agent-thread"
           >
-            {listening ? 'Stop' : 'Mic'}
-          </button>
-          <div className="min-w-0 flex-1">
-            <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">
-              {listening ? 'Listening' : busy ? 'Working' : voiceAvailable ? 'Voice agent' : 'Agent'}
-            </div>
-            <p className="mt-0.5 text-sm leading-5" data-testid="agent-reply">
-              {listening ? transcript || 'Listening…' : reply}
-            </p>
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <p
+                  className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-sm leading-5 ${
+                    message.role === 'user' ? 'bg-ink text-surface' : 'bg-paper text-ink'
+                  }`}
+                  data-testid={message.role === 'agent' && message.id === latestAgent?.id ? 'agent-reply' : undefined}
+                >
+                  {message.text}
+                </p>
+              </div>
+            ))}
             {pendingCoach ? (
-              <div className="mt-2 flex gap-2">
+              <div className="mt-1 flex gap-2">
                 <button
                   type="button"
                   className="rounded-full bg-ink px-3 py-1 text-xs text-surface"
@@ -273,37 +336,172 @@ export function AgentBar({ calendar }: AgentBarProps) {
               </div>
             ) : null}
           </div>
-          <button
-            type="button"
-            className="rounded-full border border-line px-3 py-2 text-xs text-muted"
-            onClick={() => setTyping((open) => !open)}
-            data-testid="agent-type-toggle"
-          >
-            {typing ? 'Hide typing' : 'Type'}
-          </button>
-        </div>
+        ) : null}
 
-        {typing ? (
-          <form onSubmit={onTypeSubmit} className="flex gap-2 pl-[68px]">
-            <input
-              id="nl-input"
-              data-testid="nl-input"
-              className="min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-sm outline-none placeholder:text-muted"
-              placeholder='Type to the agent, like “plan 10m outline at 3pm” or “I’m stuck on the weekly update”'
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-            />
+        <form
+          ref={composerRef}
+          onSubmit={onSubmit}
+          className="rounded-[28px] border border-[#e6e1d8] bg-white px-4 pb-3 pt-4 shadow-[0_8px_30px_rgba(28,25,21,0.06)]"
+        >
+          <textarea
+            id="nl-input"
+            data-testid="nl-input"
+            rows={1}
+            className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[17px] leading-6 text-ink outline-none placeholder:text-[#9a958c]"
+            placeholder={listening || dictating ? 'Listening…' : 'Ask Daylisted to plan, log, or unstick'}
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <div className="flex items-center gap-2">
+            <div className="relative" data-menu-root>
+              <button
+                type="button"
+                className="grid h-9 w-9 place-items-center rounded-full bg-[#f1f0ec] text-[#5c584f]"
+                aria-label="Quick actions"
+                data-testid="agent-plus"
+                onClick={() => {
+                  setPlusOpen((open) => !open)
+                  setModelOpen(false)
+                }}
+              >
+                <PlusIcon />
+              </button>
+              {plusOpen ? (
+                <div className="absolute bottom-11 left-0 z-30 w-52 rounded-2xl border border-line bg-white p-1 shadow-lg">
+                  <MenuItem
+                    label="Plan 10 minutes"
+                    onClick={() => {
+                      calendar.addQuickBlock('planned', 10)
+                      setPlusOpen(false)
+                    }}
+                  />
+                  <MenuItem
+                    label="Log 10 minutes"
+                    onClick={() => {
+                      calendar.addQuickBlock('actual', 10)
+                      setPlusOpen(false)
+                    }}
+                  />
+                  <MenuItem
+                    label="Unstick me"
+                    onClick={() => {
+                      setDraft("I'm stuck on ")
+                      setPlusOpen(false)
+                    }}
+                  />
+                  <MenuItem
+                    label="Reflect on today"
+                    onClick={() => {
+                      setPlusOpen(false)
+                      void handleUtterance('reflect on today', false)
+                    }}
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="relative ml-auto" data-menu-root>
+              <button
+                type="button"
+                className="flex items-center gap-1.5 rounded-full px-2 py-1 text-sm text-[#3f3c36]"
+                data-testid="agent-model"
+                onClick={() => {
+                  setModelOpen((open) => !open)
+                  setPlusOpen(false)
+                }}
+              >
+                <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
+                Local coach
+                <ChevronIcon />
+              </button>
+              {modelOpen ? (
+                <div className="absolute bottom-11 right-0 z-30 w-56 rounded-2xl border border-line bg-white p-1 shadow-lg">
+                  {MODELS.map((model) => (
+                    <button
+                      key={model.id}
+                      type="button"
+                      disabled={'disabled' in model && model.disabled}
+                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper disabled:opacity-50"
+                      onClick={() => setModelOpen(false)}
+                    >
+                      <span className="text-sm">{model.label}</span>
+                      <span className="text-xs text-muted">{model.detail}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
             <button
-              type="submit"
-              className="rounded-xl bg-ink px-4 py-2 text-sm text-surface disabled:opacity-50"
-              disabled={busy || draft.trim() === ''}
-              data-testid="nl-submit"
+              type="button"
+              className={`grid h-9 w-9 place-items-center rounded-full ${
+                dictating ? 'bg-[#e7e4dc] text-now' : 'bg-[#f1f0ec] text-[#3f3c36]'
+              }`}
+              aria-label={dictating ? 'Stop dictation' : 'Dictate'}
+              data-testid="agent-dictate"
+              onClick={() => (dictating ? stopRecognition() : startRecognition('dictate'))}
             >
+              <MicIcon />
+            </button>
+            <button
+              type="button"
+              className={`grid h-10 w-10 place-items-center rounded-full text-white ${
+                listening ? 'bg-now' : 'bg-[#171717]'
+              }`}
+              aria-label={listening ? 'Stop voice mode' : 'Start voice mode'}
+              data-testid="agent-mic"
+              onClick={() => (listening ? stopRecognition() : startRecognition('voice'))}
+            >
+              <WaveIcon />
+            </button>
+            <button type="submit" className="sr-only" data-testid="nl-submit" disabled={busy || draft.trim() === ''}>
               Send
             </button>
-          </form>
-        ) : null}
+          </div>
+        </form>
       </div>
     </div>
+  )
+}
+
+function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-paper" onClick={onClick}>
+      {label}
+    </button>
+  )
+}
+
+function PlusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function ChevronIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function MicIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="5.5" y="2" width="5" height="7.5" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function WaveIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3 6.5v3M5.5 4.5v7M8 3v10M10.5 5v6M13 6.5v3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
   )
 }

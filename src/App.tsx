@@ -28,7 +28,7 @@ export default function App() {
       <AgentBar calendar={calendar} />
       {calendar.toast ? (
         <div
-          className="fixed bottom-28 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm text-surface shadow-lg"
+          className="fixed top-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm text-surface shadow-lg"
           data-testid="toast"
         >
           {calendar.toast.text}
