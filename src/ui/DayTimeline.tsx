@@ -123,7 +123,7 @@ export function DayTimeline({ calendar }: DayTimelineProps) {
         >
           + 10 min actual
         </button>
-        <p className="ml-auto text-xs text-muted">Click a track to add a block. Drag to move, pull the bottom edge to resize.</p>
+        <p className="ml-auto hidden text-xs text-muted md:block">Click a track to add a block. Drag to move, pull the bottom edge to resize.</p>
       </div>
 
       <div className="grid grid-cols-[64px_1fr_1fr] border-b border-line bg-paper px-0 text-xs font-medium uppercase tracking-[0.12em] text-muted">

@@ -6,8 +6,8 @@ Desktop-first calendar for moving from inaction to action. Plan the day, log wha
 
 - Zoomable single-day timeline with 10-minute minimum blocks
 - Separate Planned and Actual tracks
-- Natural-language input for plans and logs
-- Unstick coach that adds a 10-minute starter
+- Bottom voice agent for plans, logs, unstick coaching, and reflection
+- Typed fallback when the microphone is unavailable
 - Daily reflection with planned vs actual minutes and completion rate
 - Local persistence and a clearable sample day
 

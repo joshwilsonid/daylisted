@@ -24,7 +24,7 @@ const RULES: StarterRule[] = [
     ],
   },
   {
-    match: /write|draft|essay|doc|spec|outline|blog/i,
+    match: /write|draft|essay|doc|spec|outlin|blog/i,
     starter: (task) => `Open a blank page and write three messy bullets for: ${shortTask(task)}`,
     breakdown: (task) => [
       'Open the document and put the title at the top.',

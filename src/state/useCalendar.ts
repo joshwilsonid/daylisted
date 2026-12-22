@@ -80,14 +80,16 @@ export function useCalendar() {
       notes?: string
       status?: BlockStatus
       exact?: boolean
+      select?: boolean
     }) => {
+      const { select = true, ...blockInput } = input
       const block = createBlock({
         date,
         snapMinutes: data.settings.snapMinutes,
-        ...input,
+        ...blockInput,
       })
       update((current) => ({ ...current, blocks: [...current.blocks, block] }))
-      setSelectedId(block.id)
+      if (select) setSelectedId(block.id)
       return block
     },
     [date, data.settings.snapMinutes, update],
@@ -189,6 +191,7 @@ export function useCalendar() {
         source: 'parser',
         status: draft.track === 'actual' ? 'done' : 'open',
         exact: true,
+        select: false,
       })
       showToast(draft.explanation)
       return block
@@ -213,6 +216,7 @@ export function useCalendar() {
         durationMinutes: result.starterMinutes,
         source: 'coach',
         notes: `Unstick: ${result.task}`,
+        select: false,
       })
       showToast('Added a 10-minute starter to the planned track.')
       return block

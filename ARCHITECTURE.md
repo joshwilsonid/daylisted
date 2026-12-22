@@ -35,7 +35,7 @@ Time is stored as integer minutes so 10/15/30/60 snapping stays simple. The time
 
 ## AI layer
 
-`AiProvider` is the only coaching API the UI uses:
+The day view is a full-width calendar. The only persistent input is the bottom agent bar, which listens first and falls back to typing. `src/ai/agent.ts` classifies an utterance, then the bar calls `AiProvider`:
 
 - `parseInput` — messy text → one planned or actual block
 - `coachUnstick` — a stuck task → a 10-minute starter and a short breakdown
