@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { titleEmojis } from '../domain/emoji'
 import { addDaysISO, formatShortDate, parseISODate, shortClock, todayISO } from '../domain/time'
 import { childrenOf, leavesOf, levelOf, totalMinutes } from '../domain/plan'
@@ -399,6 +399,14 @@ interface ListRowProps {
   onDone?: () => void
 }
 
+/** A click on the row itself, not on a button, field or menu inside it, opens or closes its details. */
+function onRowClick(toggle: () => void) {
+  return (event: MouseEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('button, select, input, textarea, a, [role="button"], [data-no-toggle]')) return
+    toggle()
+  }
+}
+
 /** One draggable row in Unscheduled: drag it onto the calendar to give it a time. */
 function ListRow({
   item,
@@ -416,9 +424,13 @@ function ListRow({
   onDone,
 }: ListRowProps) {
   const [over, setOver] = useState(false)
+  // Just the title until clicked; a click shows when, how long, priority and actions.
+  const [details, setDetails] = useState(false)
   return (
     <li
       draggable
+      onClick={onRowClick(() => setDetails(!details))}
+      aria-expanded={details}
       onDragStart={(event) => {
         activityDrag.current = item
         event.dataTransfer.setData(ACTIVITY_MIME, item.id)
@@ -446,7 +458,7 @@ function ListRow({
         // Dropping one row on another gives it that row's priority.
         onPrioritise(id, priority)
       }}
-      className={`group flex cursor-grab items-center gap-1 rounded-lg border-l-4 bg-raised py-2 pr-1.5 pl-2.5 active:cursor-grabbing ${stripe} ${
+      className={`group flex cursor-pointer items-center gap-1 rounded-lg border-l-4 bg-raised py-2 pr-1.5 pl-2.5 active:cursor-grabbing ${stripe} ${
         over ? 'ring-2 ring-accent' : ''
       }`}
       data-priority={priority}
@@ -455,7 +467,7 @@ function ListRow({
       <span className="mr-1 text-muted" aria-hidden>
         ⋮⋮
       </span>
-      {priority !== undefined && onPriority ? (
+      {details && priority !== undefined && onPriority ? (
         <select
           className={`mr-1 shrink-0 appearance-none rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
             priority === 1 ? 'bg-accent text-accent-ink' : priority <= 3 ? 'bg-surface text-ink' : 'border border-line text-muted'
@@ -487,7 +499,7 @@ function ListRow({
       ) : null}
       <div className="min-w-0 flex-1">
         {onRename ? (
-          <EditableTitle title={item.title} onSave={onRename} />
+          <EditableTitle title={item.title} onSave={onRename} editable={details} />
         ) : (
           <div className="truncate text-sm">
             <span className="mr-1" aria-hidden="true">
@@ -496,10 +508,14 @@ function ListRow({
             {item.title}
           </div>
         )}
-        <div className="truncate text-[11px] text-muted">{detail}</div>
-        {time ? <div className="mt-0.5">{time}</div> : null}
+        {details ? (
+          <>
+            <div className="truncate text-[11px] text-muted">{detail}</div>
+            {time ? <div className="mt-0.5">{time}</div> : null}
+          </>
+        ) : null}
       </div>
-      {actions.map((action) => (
+      {(details ? actions : []).map((action) => (
         <button
           key={action.label}
           type="button"
@@ -738,6 +754,8 @@ function PlanListRow({
     localStorage.setItem(DO_OPEN_KEY, JSON.stringify(next ? [...others, item.id] : others))
   }
   const [over, setOver] = useState(false)
+  // Just the title until clicked; a click shows its tier, length, priority and what's left to schedule.
+  const [details, setDetails] = useState(false)
   const children = unscheduledChildren(calendar.plan, calendar.data.blocks, item.id)
   const waiting = leavesOf(calendar.plan, item.id).filter((leaf) => !isOnCalendar(calendar.data.blocks, leaf.id))
   // Dragging schedules only the steps still waiting; the chip shows the tier's full length.
@@ -748,6 +766,8 @@ function PlanListRow({
     <li data-testid={`unscheduled-${item.title}`} className={level === 1 ? 'pt-2 first:pt-0' : ''}>
       <div
         draggable
+        onClick={onRowClick(() => setDetails(!details))}
+        aria-expanded={details}
         onDragStart={(event) => {
           event.stopPropagation()
           planDrag.current = {
@@ -780,7 +800,7 @@ function PlanListRow({
           // From the calendar or Plan it comes off the calendar; either way it takes this row's priority.
           calendar.unschedulePlanItem(id, rootPriority)
         }}
-        className={`group flex cursor-grab items-center gap-1 rounded-lg py-1.5 pr-1.5 pl-2 active:cursor-grabbing ${tierRowClass(level)} ${
+        className={`group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-1.5 pl-2 active:cursor-grabbing ${tierRowClass(level)} ${
           over ? 'ring-2 ring-accent' : ''
         }`}
         style={{ marginLeft: (level - 1) * TIER_INDENT }}
@@ -801,7 +821,7 @@ function PlanListRow({
             ⋮⋮
           </span>
         )}
-        {level === 1 ? (
+        {details && level === 1 ? (
           <select
             className={`mr-0.5 shrink-0 appearance-none rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
               rootPriority === 1 ? 'bg-accent text-accent-ink' : rootPriority <= 3 ? 'bg-surface text-ink' : 'border border-line text-muted'
@@ -820,22 +840,24 @@ function PlanListRow({
           </select>
         ) : null}
         <div className="min-w-0 flex-1">
-          <EditableTitle title={item.title} onSave={(title) => calendar.editPlanItem(item.id, { title })} />
-          <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
-            <TierBadge level={level} />
-            <TimeEditor
-              date={null}
-              startMinutes={null}
-              durationMinutes={total}
-              lengthEditable={allSteps === 0}
-              today={calendar.today}
-              defaultDate={calendar.date}
-              onTime={(day, start) => calendar.setPlanItemTime(item.id, day, start)}
-              onLength={(value) => calendar.editPlanItem(item.id, { durationMinutes: value })}
-              testId={`unscheduled-time-${item.title}`}
-            />
-            {allSteps ? <span className="truncate">{waiting.length} to schedule</span> : null}
-          </div>
+          <EditableTitle title={item.title} onSave={(title) => calendar.editPlanItem(item.id, { title })} editable={details} />
+          {details ? (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
+              <TierBadge level={level} />
+              <TimeEditor
+                date={null}
+                startMinutes={null}
+                durationMinutes={total}
+                lengthEditable={allSteps === 0}
+                today={calendar.today}
+                defaultDate={calendar.date}
+                onTime={(day, start) => calendar.setPlanItemTime(item.id, day, start)}
+                onLength={(value) => calendar.editPlanItem(item.id, { durationMinutes: value })}
+                testId={`unscheduled-time-${item.title}`}
+              />
+              {allSteps ? <span className="truncate">{waiting.length} to schedule</span> : null}
+            </div>
+          ) : null}
         </div>
         <button
           type="button"
@@ -877,7 +899,7 @@ function BlockTime({ calendar, block, now = false }: { calendar: CalendarControl
 }
 
 /** A title you can click to rename: Enter or clicking away saves, Escape cancels. */
-function EditableTitle({ title, onSave }: { title: string; onSave: (title: string) => void }) {
+function EditableTitle({ title, onSave, editable = true }: { title: string; onSave: (title: string) => void; editable?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null)
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation()
   const save = () => {
@@ -905,6 +927,16 @@ function EditableTitle({ title, onSave }: { title: string; onSave: (title: strin
         aria-label="Rename"
         data-testid="rename-input"
       />
+    )
+  }
+  if (!editable) {
+    return (
+      <div className="truncate text-sm">
+        <span className="mr-1" aria-hidden="true">
+          {titleEmojis(title)}
+        </span>
+        {title}
+      </div>
     )
   }
   return (
