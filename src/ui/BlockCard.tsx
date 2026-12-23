@@ -59,12 +59,12 @@ export function BlockCard({
   // Status lights: green (go) until it is done, amber while in progress, red (stop) once done.
   // Cancelled is faint and dashed.
   const tone = done
-    ? 'border-surface bg-status-done text-white'
+    ? 'border-surface bg-status-done text-on-light'
     : skipped
-      ? 'border-dashed border-[#5f6368] bg-surface text-muted'
+      ? 'border-dashed border-line-strong bg-surface text-muted'
       : inProgress
-        ? 'border-surface bg-status-doing text-[#1f1f1f]'
-        : 'border-surface bg-status-todo text-white'
+        ? 'border-surface bg-status-doing text-on-light'
+        : 'border-surface bg-status-todo text-on-light'
 
   return (
     <div
@@ -155,7 +155,7 @@ export function TaskChip({ entry, style, className = '', onToggle, onOpen }: Tas
   return (
     <div
       className={`flex items-center gap-1.5 overflow-hidden rounded-md border px-2 text-[13px] leading-5 ${
-        done ? 'border-surface bg-status-done text-white' : 'border-surface bg-status-todo text-white'
+        done ? 'border-surface bg-status-done text-on-light' : 'border-surface bg-status-todo text-on-light'
       } ${className}`}
       style={style}
       onClick={(event) => {
@@ -211,7 +211,7 @@ function CheckCircle({
       disabled={disabled}
       title={disabled ? 'A future repeat: tick off the current one first' : undefined}
       className={`grid h-[15px] w-[15px] shrink-0 place-items-center rounded-full border-[1.5px] disabled:cursor-default disabled:opacity-60 ${
-        done ? 'border-white bg-white text-status-done' : 'border-current'
+        done ? 'border-on-light bg-on-light text-status-done' : 'border-current'
       }`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {

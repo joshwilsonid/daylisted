@@ -68,7 +68,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
 
         <button
           type="button"
-          className="hidden rounded-full border border-[#5f6368] px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
+          className="hidden rounded-full border border-line-strong px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
           onClick={calendar.goToday}
         >
           Today
@@ -85,7 +85,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
           {weekly ? formatWeek(calendar.date) : formatHeading(calendar.date)}
         </h1>
         {mode === 'day' ? (
-          <div className="ml-2 hidden rounded-full border border-[#5f6368] p-0.5 text-sm sm:flex" role="tablist" aria-label="Calendar view">
+          <div className="ml-2 hidden rounded-full border border-line-strong p-0.5 text-sm sm:flex" role="tablist" aria-label="Calendar view">
             {(
               [
                 [false, 'Day'],
@@ -114,7 +114,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
       </div>
 
       <div className="ml-auto flex items-center justify-end gap-2">
-        <div className="flex rounded-full border border-[#5f6368] p-0.5" role="tablist" aria-label="View">
+        <div className="flex rounded-full border border-line-strong p-0.5" role="tablist" aria-label="View">
           {MODES.map((item) => (
             <button
               key={item.id}
@@ -374,7 +374,7 @@ function Clock() {
   const label = `${hours % 12 === 0 ? 12 : hours % 12}:${String(now.getMinutes()).padStart(2, '0')}${hours >= 12 ? 'pm' : 'am'}`
   return (
     <time
-      className="shrink-0 rounded-full bg-status-doing/15 px-3 py-1 text-[15px] font-medium tabular-nums text-status-doing"
+      className="shrink-0 px-3 py-1 text-[15px] font-medium tabular-nums text-ink"
       dateTime={now.toISOString()}
       title="Current time"
       data-testid="header-clock"

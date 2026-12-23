@@ -33,6 +33,8 @@ export interface RecurringTask {
 }
 
 export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+/** Day numbers (0 = Sunday) in the order weeks are shown: Monday first. */
+export const MONDAY_FIRST: readonly number[] = [1, 2, 3, 4, 5, 6, 0]
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -171,7 +173,7 @@ export function describeRecurrence(recurrence: Recurrence, startDate: string): s
         ? 'every day'
         : rule.weekdays.join() === '1,2,3,4,5'
           ? 'weekdays'
-          : rule.weekdays.map((day) => WEEKDAY_LABELS[day]).join(', ')
+          : [...rule.weekdays].sort((a, b) => MONDAY_FIRST.indexOf(a) - MONDAY_FIRST.indexOf(b)).map((day) => WEEKDAY_LABELS[day]).join(', ')
     return n === 1 ? `Weekly on ${days}` : `Every ${n} weeks on ${days}`
   }
   const day = parseISODate(startDate).getDate()

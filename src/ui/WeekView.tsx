@@ -124,7 +124,7 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
               ) : null}
               {iso === calendar.today && calendar.currentMinutes >= earliest ? (
                 <div
-                  className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-[#ea4335]"
+                  className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-now"
                   style={{ top: (calendar.currentMinutes - earliest) * PX_PER_MINUTE }}
                   aria-hidden
                 />
@@ -140,7 +140,7 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
 function WeekBlock({ block, top, now, onOpen }: { block: TimeBlock; top: number; now: number | null; onOpen: () => void }) {
   const done = block.status === 'done'
   const running = !done && now !== null && block.startMinutes <= now && now < block.startMinutes + block.durationMinutes
-  const tone = done ? 'bg-status-done text-white' : running ? 'bg-status-doing text-[#1f1f1f]' : 'bg-status-todo text-white'
+  const tone = done ? 'bg-status-done text-on-light' : running ? 'bg-status-doing text-on-light' : 'bg-status-todo text-on-light'
   const height = Math.max(block.durationMinutes * PX_PER_MINUTE, 12)
   return (
     <button

@@ -234,14 +234,14 @@ export default function App() {
       ) : null}
       {calendar.toast ? (
         <div
-          className={`fixed ${mode === 'plan' ? 'bottom-32' : 'bottom-6'} left-1/2 z-[70] flex -translate-x-1/2 items-center rounded-lg bg-[#e3e3e3] px-4 py-3 text-sm text-[#1f1f1f] shadow-2xl`}
+          className={`fixed ${mode === 'plan' ? 'bottom-32' : 'bottom-6'} left-1/2 z-[70] flex -translate-x-1/2 items-center rounded-lg bg-ink px-4 py-3 text-sm text-on-light shadow-2xl`}
           data-testid="toast"
         >
           {calendar.toast.text}
           {calendar.toast.undo ? (
             <button
               type="button"
-              className="ml-4 font-medium text-[#0b57d0] hover:underline"
+              className="ml-4 font-medium text-on-light underline decoration-on-light/40 underline-offset-2 hover:decoration-on-light"
               onClick={() => {
                 calendar.toast?.undo?.()
               }}
@@ -253,7 +253,7 @@ export default function App() {
           {calendar.toast.action ? (
             <button
               type="button"
-              className="ml-4 font-medium text-[#0b57d0] hover:underline"
+              className="ml-4 font-medium text-on-light underline decoration-on-light/40 underline-offset-2 hover:decoration-on-light"
               onClick={() => calendar.toast?.action?.run()}
               data-testid="toast-action"
             >

@@ -483,7 +483,7 @@ export function AgentBar({ calendar }: AgentBarProps) {
                   setPlusOpen(false)
                 }}
               >
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#3b82f6]" />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-accent" />
                 <span className="truncate">{modelLabel(calendar)}</span>
                 <ChevronIcon />
               </button>

@@ -647,7 +647,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
           <button
             type="button"
             role="menuitem"
-            className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-[#f28b82] hover:bg-surface"
+            className="flex w-full items-center justify-between gap-6 px-3 py-1.5 text-left text-danger hover:bg-surface"
             onClick={() => {
               deletePlanItems(menu.ids)
               setPicked(new Set())
@@ -703,9 +703,9 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
 function StatusTick({ status, title, onClick }: { status: PlanStatus; title: string; onClick: () => void }) {
   const tone =
     status === 'done'
-      ? 'border-status-done bg-status-done text-white'
+      ? 'border-status-done bg-status-done text-on-light'
       : status === 'in_progress'
-        ? 'border-status-doing bg-status-doing text-[#1f1f1f]'
+        ? 'border-status-doing bg-status-doing text-on-light'
         : 'border-status-todo text-transparent hover:text-status-todo'
   const label = status === 'done' ? 'Done' : status === 'in_progress' ? 'In progress' : 'Not done yet'
   return (

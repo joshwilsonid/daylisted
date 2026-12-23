@@ -121,7 +121,7 @@ export function TimeEditor({
           toggle()
         }}
         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 hover:border-accent ${
-          now ? 'border-status-doing bg-status-doing text-[#1f1f1f]' : 'border-line bg-surface text-ink'
+          now ? 'border-status-doing bg-status-doing text-on-light' : 'border-line bg-surface text-ink'
         } ${date ? '' : 'italic text-muted'}`}
         // Set directly: a global rule makes buttons inherit their font size over size classes.
         style={{ fontSize: 11, lineHeight: '16px' }}

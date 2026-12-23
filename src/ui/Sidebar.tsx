@@ -313,7 +313,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                     <li
                       key={block.id}
                       className={`flex items-center gap-2 rounded-lg border-l-4 py-2 pr-2 pl-2.5 ${
-                        now ? 'border-status-doing bg-status-doing/15' : 'border-status-todo bg-raised hover:bg-[#33353a]'
+                        now ? 'border-status-doing bg-status-doing/15' : 'border-status-todo bg-raised hover:bg-raised-hover'
                       }`}
                       data-testid={`scheduled-${block.title}`}
                       data-now={now || undefined}
@@ -334,7 +334,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                       >
                         <EditableTitle title={block.title} onSave={(title) => calendar.patchBlock(block.id, { title })} />
                         <div className="flex items-center gap-1.5 truncate text-[11px] text-muted">
-                          {now ? <span className="rounded-full bg-status-doing px-1.5 font-semibold text-[#1f1f1f]">Now</span> : null}
+                          {now ? <span className="rounded-full bg-status-doing px-1.5 font-semibold text-on-light">Now</span> : null}
                           <span title="Priority of the goal it belongs to">P{priority}</span>
                           <TierBadge level={block.planItemId ? levelOf(calendar.plan, block.planItemId) : 1} />
                           <span className="truncate">{pathOf(calendar.plan, block.planItemId).replace(/^ · /, '') || 'Goal'}</span>
@@ -403,7 +403,7 @@ interface ListRowProps {
 function ListRow({
   item,
   detail,
-  stripe = 'border-[#5f6368]',
+  stripe = 'border-line-strong',
   actions,
   onRemove,
   removeLabel,
@@ -476,7 +476,7 @@ function ListRow({
       {onDone ? (
         <button
           type="button"
-          className="mr-1 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 border-status-todo text-[11px] text-transparent hover:bg-status-todo hover:text-white"
+          className="mr-1 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 border-status-todo text-[11px] text-transparent hover:bg-status-todo hover:text-on-light"
           onClick={onDone}
           aria-label={`Mark ${item.title} done`}
           title="I did it: mark it done where it was"
@@ -659,7 +659,7 @@ function MiniMonth({ selected, today, onPick }: { selected: string; today: strin
                 isToday
                   ? 'bg-accent font-semibold text-accent-ink'
                   : isSelected
-                    ? 'bg-[#004a77] font-medium text-accent'
+                    ? 'bg-accent/20 font-medium text-accent'
                     : inMonth
                       ? 'text-ink hover:bg-raised'
                       : 'text-muted/70 hover:bg-raised'

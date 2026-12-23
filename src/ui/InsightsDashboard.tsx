@@ -4,12 +4,14 @@ import { formatMinutes, formatRate } from '../domain/stats'
 import { formatShortDate, parseISODate } from '../domain/time'
 import type { PlanItem, TimeBlock } from '../domain/types'
 
-/* Validated with the dataviz palette checker on the card surface (#1e1f20):
-   done red and not-done green match the calendar (red = stop, green = go). Both clear 3:1 against the card; the pair is told apart by the legend, the 2px gap and the table view as well as colour. */
-const DONE_COLOR = '#d93025'
-const OPEN_COLOR = '#1e8e3e'
+/* Validated with the dataviz palette checker on the card surface (#131314): a slightly deeper red and green
+   than the calendar's bright fills, because the brightest green is too light for chart marks. No check fails;
+   the pair is close for deuteranopia (ΔE 7.0), so it is told apart by the striped not-done fill, the legend,
+   the 2px gap and the table view, never colour alone. */
+const DONE_COLOR = '#e0483a'
+const OPEN_COLOR = '#4fb848'
 /** Not-done fill is striped, so it never depends on telling red from green. */
-const OPEN_FILL = `repeating-linear-gradient(135deg, ${OPEN_COLOR} 0 4px, #145c29 4px 7px)`
+const OPEN_FILL = `repeating-linear-gradient(135deg, ${OPEN_COLOR} 0 4px, #2f7a2b 4px 7px)`
 
 const RANGES = [
   { days: 1, label: 'Day' },

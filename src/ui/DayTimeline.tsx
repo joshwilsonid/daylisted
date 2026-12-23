@@ -466,7 +466,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
 
             {dropPreview ? (
               <div
-                className="pointer-events-none absolute inset-x-0 z-40 rounded-md border-2 border-dashed border-[#80868b] bg-white/5 px-2 py-1 text-[13px] font-medium text-ink"
+                className="pointer-events-none absolute inset-x-0 z-40 rounded-md border-2 border-dashed border-line-strong bg-white/5 px-2 py-1 text-[13px] font-medium text-ink"
                 style={{ top: dropPreview.start * pxPerMinute, height: Math.max(dropPreview.duration * pxPerMinute, 20) }}
                 data-testid="drop-preview"
               >
@@ -476,7 +476,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
 
             {draw && Math.abs(draw.current - draw.anchor) >= 5 ? (
               <div
-                className="pointer-events-none absolute inset-x-0 z-40 rounded-md border-2 border-dashed border-[#80868b] bg-white/10 px-2 py-1 text-[13px] font-medium text-ink"
+                className="pointer-events-none absolute inset-x-0 z-40 rounded-md border-2 border-dashed border-line-strong bg-white/10 px-2 py-1 text-[13px] font-medium text-ink"
                 style={{
                   top: Math.min(draw.anchor, draw.current) * pxPerMinute,
                   height: Math.max(Math.abs(draw.current - draw.anchor), MIN_DURATION) * pxPerMinute,

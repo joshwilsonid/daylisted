@@ -3,6 +3,7 @@ import {
   completionsWithin,
   describeDue,
   describeRecurrence,
+  MONDAY_FIRST,
   WEEKDAY_LABELS,
   type DueTone,
   type Recurrence,
@@ -482,7 +483,8 @@ function RecurrencePicker({
 
       {recurrence.unit === 'week' ? (
         <div className="flex gap-1.5" role="group" aria-label="Repeat on">
-          {WEEKDAY_LABELS.map((label, day) => {
+          {MONDAY_FIRST.map((day) => {
+            const label = WEEKDAY_LABELS[day]
             const on = recurrence.weekdays.includes(day)
             return (
               <button
@@ -495,7 +497,7 @@ function RecurrencePicker({
                 }`}
                 onClick={() => {
                   const weekdays = on ? recurrence.weekdays.filter((item) => item !== day) : [...recurrence.weekdays, day]
-                  if (weekdays.length > 0) onChange({ ...recurrence, weekdays: weekdays.sort() })
+                  if (weekdays.length > 0) onChange({ ...recurrence, weekdays: weekdays.sort((a, b) => a - b) })
                 }}
               >
                 {label[0]}
