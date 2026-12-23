@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, 
 import { layoutDay } from '../domain/blocks'
 import { tasksForDate, type TaskOnDate } from '../domain/tasks'
 import { formatHourLabel, parseISODate, shortRange, snapTo } from '../domain/time'
-import { DAY_MINUTES, MIN_DURATION, ZOOM_PX_PER_MINUTE, type TimeBlock, type Track } from '../domain/types'
+import { DAY_MINUTES, FIT_HOURS, MIN_DURATION, ZOOM_PX_PER_MINUTE, type TimeBlock, type Track } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 import { ACTIVITY_MIME, activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
@@ -52,7 +52,18 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
   const [draw, setDraw] = useState<{ anchor: number; current: number; top: number } | null>(null)
   /** A drag that drew an activity also fires a click; this swallows it. */
   const suppressClick = useRef(false)
-  const pxPerMinute = ZOOM_PX_PER_MINUTE[calendar.data.settings.zoom]
+  // Whole day: the 24 hours fit the height of the window, so nothing needs scrolling.
+  const [fitHeight, setFitHeight] = useState(0)
+  useEffect(() => {
+    const node = scrollerRef.current
+    if (!node) return
+    const observer = new ResizeObserver(() => setFitHeight(node.clientHeight))
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  const fit = calendar.data.settings.fit ?? (calendar.data.settings.wholeDay ? 'whole' : undefined)
+  const pxPerMinute =
+    fit && fitHeight > 0 ? Math.max(0.3, (fitHeight - 24) / (FIT_HOURS[fit] * 60)) : ZOOM_PX_PER_MINUTE[calendar.data.settings.zoom]
   const dayHeight = DAY_MINUTES * pxPerMinute
   // Every drag and drop moves in 5-minute steps.
   const snap = MIN_DURATION
@@ -229,23 +240,14 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     return altKey || past ? 'actual' : 'planned'
   }
 
-  function addAt(event: MouseEvent<HTMLDivElement>) {
+  /** A click on empty time adds nothing (only a drag does); it just lets go of the selected activity. */
+  function clickEmpty(event: MouseEvent<HTMLDivElement>) {
     if (suppressClick.current) {
       suppressClick.current = false
       return
     }
     if (drag || event.target !== event.currentTarget) return
-    const startMinutes = minutesAt(event.clientY, event.currentTarget)
-    const track = trackAt(startMinutes, event.altKey)
-    calendar.addBlock({
-      track,
-      title: track === 'actual' ? 'Logged activity' : 'New activity',
-      startMinutes,
-      // Most things don't take long: a click gives a 5-minute activity; drag for longer.
-      durationMinutes: MIN_DURATION,
-      source: 'manual',
-      status: track === 'actual' ? 'done' : 'open',
-    })
+    calendar.setSelectedId(null)
   }
 
   /** Minutes at a pointer position on the day, to the nearest 5. */
@@ -270,7 +272,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
       setDraw(null)
       const start = Math.min(draw.anchor, draw.current)
       const end = Math.max(draw.anchor, draw.current)
-      // Barely moved: leave it to the click, which adds a default-length activity.
+      // Barely moved: a click, which adds nothing.
       if (end - start < 5) return
       suppressClick.current = true
       const track = trackAt(start, event.altKey)
@@ -367,7 +369,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
             </span>
           </div>
           <p className={`hidden pb-1 text-[11px] text-muted ${compact ? '' : 'lg:block'}`}>
-            Click or drag before now to log it · after now to plan it · or just tell the assistant
+            Drag on empty time before now to log it · after now to plan it · or just tell the assistant
           </p>
         </div>
       </div>
@@ -404,7 +406,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
           <div
             className="relative mr-6 border-l border-line"
             style={{ height: dayHeight }}
-            onClick={addAt}
+            onClick={clickEmpty}
             onPointerDown={startDraw}
             onDragOver={onDragOver}
             onDragLeave={(event) => {

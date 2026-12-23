@@ -43,6 +43,7 @@ import { addDaysISO, formatShortDate, nowMinutes, shortClock, todayISO } from '.
 import type {
   AppData,
   BlockStatus,
+  DayFit,
   DayReflection,
   PlanItem,
   SnapMinutes,
@@ -1312,8 +1313,14 @@ export function useCalendar() {
 
   const setZoom = useCallback(
     (zoom: ZoomLevel) => {
-      update((current) => ({ ...current, settings: { ...current.settings, zoom } }))
+      // Choosing a zoom level leaves the Whole day or ¾ day view.
+      update((current) => ({ ...current, settings: { ...current.settings, zoom, fit: undefined, wholeDay: undefined } }))
     },
+    [update],
+  )
+
+  const setFit = useCallback(
+    (fit: DayFit) => update((current) => ({ ...current, settings: { ...current.settings, fit, wholeDay: undefined } })),
     [update],
   )
 
@@ -1431,6 +1438,7 @@ export function useCalendar() {
     scheduleActivity,
     toggleBlockDone,
     setZoom,
+    setFit,
     setSnap,
     clearSample,
     importData,

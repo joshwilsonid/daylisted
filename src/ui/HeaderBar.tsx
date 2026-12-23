@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toICS } from '../domain/ics'
 import { addDaysISO, parseISODate, weekStart } from '../domain/time'
 import { parseBackup } from '../storage/localStorageAdapter'
-import type { ZoomLevel } from '../domain/types'
+import type { DayFit, ZoomLevel } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 
 export type AppMode = 'day' | 'plan' | 'tasks' | 'reflect'
@@ -23,19 +23,19 @@ const MODES: { id: AppMode; label: string }[] = [
   { id: 'plan', label: 'Plan' },
 ]
 
-/** 21 – 27 December 2026, Monday to Sunday. */
+/** 21 – 27 Dec 2026, Monday to Sunday (short months, so it fits beside the clock). */
 function formatWeek(iso: string): string {
   const monday = weekStart(iso)
   const first = parseISODate(monday)
   const last = parseISODate(addDaysISO(monday, 6))
-  const end = last.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
+  const end = last.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
   const start = first.toLocaleDateString(
     undefined,
     first.getFullYear() !== last.getFullYear()
-      ? { day: 'numeric', month: 'long', year: 'numeric' }
+      ? { day: 'numeric', month: 'short', year: 'numeric' }
       : first.getMonth() === last.getMonth()
         ? { day: 'numeric' }
-        : { day: 'numeric', month: 'long' },
+        : { day: 'numeric', month: 'short' },
   )
   return `${start} – ${end}`
 }
@@ -48,68 +48,72 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
   const weekly = week && mode === 'day'
   const step = (days: number) => calendar.setDate(addDaysISO(calendar.date, weekly ? days * 7 : days))
   return (
-    <header className="relative flex items-center gap-2 bg-paper px-3 py-2.5">
-      <button
-        type="button"
-        className="grid h-11 w-11 place-items-center rounded-full text-ink hover:bg-raised"
-        onClick={onToggleSidebar}
-        aria-label="Toggle sidebar"
-        data-testid="toggle-sidebar"
-      >
-        <MenuIcon />
-      </button>
+    // Left, centre (the clock) and right each get their own space, so nothing runs into the clock:
+    // a long date shortens instead. On small screens the clock hides and it's a plain row.
+    <header className="relative flex items-center gap-2 bg-paper px-3 py-2.5 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+      <div className="flex min-w-0 items-center gap-2 [&>*]:shrink-0 [&>h1]:shrink">
+        <button
+          type="button"
+          className="grid h-11 w-11 place-items-center rounded-full text-ink hover:bg-raised"
+          onClick={onToggleSidebar}
+          aria-label="Toggle sidebar"
+          data-testid="toggle-sidebar"
+        >
+          <MenuIcon />
+        </button>
 
-      <div className="mr-6 hidden items-center gap-2.5 lg:flex">
-        <span className="text-[22px] tracking-tight text-ink">Daylisted</span>
-      </div>
-
-      <button
-        type="button"
-        className="hidden rounded-full border border-[#5f6368] px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
-        onClick={calendar.goToday}
-      >
-        Today
-      </button>
-      <div className="flex items-center">
-        <IconButton label={weekly ? 'Previous week' : 'Previous day'} onClick={() => step(-1)}>
-          <ChevronIcon direction="left" />
-        </IconButton>
-        <IconButton label={weekly ? 'Next week' : 'Next day'} onClick={() => step(1)}>
-          <ChevronIcon direction="right" />
-        </IconButton>
-      </div>
-      <h1 className="ml-2 truncate text-[22px] font-normal text-ink" data-testid="header-date">
-        {weekly ? formatWeek(calendar.date) : formatHeading(calendar.date)}
-      </h1>
-      {mode === 'day' ? (
-        <div className="ml-2 hidden rounded-full border border-[#5f6368] p-0.5 text-sm sm:flex" role="tablist" aria-label="Calendar view">
-          {(
-            [
-              [false, 'Day'],
-              [true, 'Week'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={label}
-              type="button"
-              role="tab"
-              aria-selected={week === value}
-              className={`rounded-full px-3 py-1 ${week === value ? 'bg-raised font-medium text-ink' : 'text-muted hover:text-ink'}`}
-              onClick={() => onWeekChange(value)}
-              title={`${label} view (W)`}
-              data-testid={`view-${label.toLowerCase()}`}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="mr-4 hidden items-center gap-2.5 2xl:flex">
+          <span className="text-[22px] tracking-tight text-ink">Daylisted</span>
         </div>
-      ) : null}
+
+        <button
+          type="button"
+          className="hidden rounded-full border border-[#5f6368] px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
+          onClick={calendar.goToday}
+        >
+          Today
+        </button>
+        <div className="flex items-center">
+          <IconButton label={weekly ? 'Previous week' : 'Previous day'} onClick={() => step(-1)}>
+            <ChevronIcon direction="left" />
+          </IconButton>
+          <IconButton label={weekly ? 'Next week' : 'Next day'} onClick={() => step(1)}>
+            <ChevronIcon direction="right" />
+          </IconButton>
+        </div>
+        <h1 className="ml-1 min-w-0 truncate text-lg font-normal text-ink xl:text-[22px]" data-testid="header-date">
+          {weekly ? formatWeek(calendar.date) : formatHeading(calendar.date)}
+        </h1>
+        {mode === 'day' ? (
+          <div className="ml-2 hidden rounded-full border border-[#5f6368] p-0.5 text-sm sm:flex" role="tablist" aria-label="Calendar view">
+            {(
+              [
+                [false, 'Day'],
+                [true, 'Week'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={week === value}
+                className={`rounded-full px-3 py-1 ${week === value ? 'bg-raised font-medium text-ink' : 'text-muted hover:text-ink'}`}
+                onClick={() => onWeekChange(value)}
+                title={`${label} view (W)`}
+                data-testid={`view-${label.toLowerCase()}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       {/* The time sits on its own, centred across the page. */}
-      <div className="pointer-events-none absolute inset-x-0 hidden justify-center lg:flex">
+      <div className="pointer-events-none hidden justify-center px-3 lg:flex">
         <Clock />
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center justify-end gap-2">
         <div className="flex rounded-full border border-[#5f6368] p-0.5" role="tablist" aria-label="View">
           {MODES.map((item) => (
             <button
@@ -143,7 +147,16 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const zoom = calendar.data.settings.zoom
+  // Zoom steps, most zoomed out first: the whole day, three-quarters of it, then the four zoom levels.
+  const steps: (DayFit | ZoomLevel)[] = ['whole', 'threeQuarters', 0, 1, 2, 3]
+  const settings = calendar.data.settings
+  const current = steps.indexOf(settings.fit ?? (settings.wholeDay ? 'whole' : settings.zoom))
+  const goTo = (index: number) => {
+    const step = steps[Math.max(0, Math.min(steps.length - 1, index))]
+    if (typeof step === 'number') calendar.setZoom(step)
+    else calendar.setFit(step)
+  }
+  const stepLabel = (step: DayFit | ZoomLevel) => (step === 'whole' ? 'Whole day' : step === 'threeQuarters' ? '¾ day' : String(step + 1))
 
   useEffect(() => {
     if (!open) return
@@ -167,18 +180,20 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
               <button
                 type="button"
                 className="h-7 w-7 rounded-full border border-line disabled:opacity-40"
-                onClick={() => calendar.setZoom(Math.max(0, zoom - 1) as ZoomLevel)}
-                disabled={zoom === 0}
+                onClick={() => goTo(current - 1)}
+                disabled={current === 0}
                 aria-label="Zoom out"
               >
                 −
               </button>
-              <span className="w-6 text-center font-mono text-xs text-muted">{zoom + 1}</span>
+              <span className="min-w-[4.5rem] text-center text-xs text-muted" data-testid="zoom-level">
+                {stepLabel(steps[current])}
+              </span>
               <button
                 type="button"
                 className="h-7 w-7 rounded-full border border-line disabled:opacity-40"
-                onClick={() => calendar.setZoom(Math.min(3, zoom + 1) as ZoomLevel)}
-                disabled={zoom === 3}
+                onClick={() => goTo(current + 1)}
+                disabled={current === steps.length - 1}
                 aria-label="Zoom in"
               >
                 +

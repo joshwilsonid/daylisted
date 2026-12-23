@@ -19,6 +19,9 @@ export const STATUS_OPTIONS: { value: BlockStatus; label: string }[] = [
 export type SnapMinutes = 5 | 10 | 15 | 30 | 60
 
 export type ZoomLevel = 0 | 1 | 2 | 3
+export type DayFit = 'whole' | 'threeQuarters'
+/** Hours that fill the window at each fit. */
+export const FIT_HOURS: Record<DayFit, number> = { whole: 24, threeQuarters: 18 }
 
 export type BlockSource = 'manual' | 'parser' | 'coach' | 'sample' | 'log' | 'assistant'
 
@@ -77,6 +80,10 @@ export interface AppSettings {
   fiveMinuteSteps?: boolean
   /** Browser notifications when an activity starts and when one runs over. */
   reminders?: boolean
+  /** Zoomed out to fit hours to the window: all 24 ('whole') or 18 ('threeQuarters'); otherwise `zoom` applies. */
+  fit?: DayFit
+  /** Older saves: the whole-day button, now the 'whole' fit. */
+  wholeDay?: boolean
 }
 
 /** Something to do that has not been given a time yet. */
