@@ -24,6 +24,7 @@ export interface NewBlockInput {
   durationMinutes: number
   status?: BlockStatus
   plannedBlockId?: string
+  planItemId?: string
   notes?: string
   source?: BlockSource
   snapMinutes?: SnapMinutes
@@ -41,11 +42,12 @@ export function createBlock(input: NewBlockInput, now = new Date()): TimeBlock {
     id: createId(),
     date: input.date,
     track: input.track,
-    title: input.title.trim() || (input.track === 'actual' ? 'Logged activity' : 'Planned block'),
+    title: input.title.trim() || (input.track === 'actual' ? 'Logged activity' : 'New activity'),
     startMinutes,
     durationMinutes,
     status: input.status ?? (input.track === 'actual' ? 'done' : 'open'),
     plannedBlockId: input.plannedBlockId,
+    ...(input.planItemId ? { planItemId: input.planItemId } : {}),
     notes: input.notes,
     source: input.source ?? 'manual',
     createdAt: stamp,
@@ -148,4 +150,61 @@ export function layoutTrack(blocks: TimeBlock[]): LaidOutBlock[] {
   }
   flush()
   return result
+}
+
+export interface DayItem {
+  id: string
+  startMinutes: number
+  durationMinutes: number
+}
+
+export interface PlacedItem<T extends DayItem> {
+  item: T
+  /** Left edge and width as percentages of the day column. */
+  leftPct: number
+  widthPct: number
+  /** Stacking depth: items further in are drawn on top. */
+  depth: number
+}
+
+/** Items starting within this many minutes of each other share a row side by side. */
+export const SIDE_BY_SIDE_MINUTES = 30
+/** How far each overlapping layer is indented. */
+export const CASCADE_INDENT_PCT = 6
+
+/**
+ * Lay out a day the way desktop calendars do: items that start together sit
+ * side by side; an item that starts later inside another is indented and drawn over it.
+ */
+export function layoutDay<T extends DayItem>(items: T[]): PlacedItem<T>[] {
+  const sorted = [...items].sort(
+    (a, b) => a.startMinutes - b.startMinutes || b.durationMinutes - a.durationMinutes || a.id.localeCompare(b.id),
+  )
+  const groups: { start: number; end: number; depth: number; items: T[] }[] = []
+
+  for (const item of sorted) {
+    const end = item.startMinutes + item.durationMinutes
+    const shared = [...groups]
+      .reverse()
+      .find((group) => item.startMinutes - group.start < SIDE_BY_SIDE_MINUTES && item.startMinutes < group.end)
+    if (shared) {
+      shared.items.push(item)
+      shared.end = Math.max(shared.end, end)
+      continue
+    }
+    const under = groups.filter((group) => group.start < end && item.startMinutes < group.end)
+    const depth = under.length === 0 ? 0 : Math.max(...under.map((group) => group.depth)) + 1
+    groups.push({ start: item.startMinutes, end, depth, items: [item] })
+  }
+
+  return groups.flatMap((group) => {
+    const left = Math.min(group.depth * CASCADE_INDENT_PCT, 60)
+    const width = (100 - left) / group.items.length
+    return group.items.map((item, index) => ({
+      item,
+      leftPct: left + index * width,
+      widthPct: width,
+      depth: group.depth,
+    }))
+  })
 }

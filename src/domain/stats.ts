@@ -11,9 +11,11 @@ export function summarizeDay(blocks: TimeBlock[], date: string): DaySummary {
   const actualMinutes = actual.reduce((sum, block) => sum + block.durationMinutes, 0)
   const doneCount = planned.filter((block) => block.status === 'done').length
   const skippedCount = planned.filter((block) => block.status === 'skipped').length
-  const openCount = planned.filter((block) => block.status === 'open').length
+  // Not finished yet: still planned, or started.
+  const openCount = planned.filter((block) => block.status === 'open' || block.status === 'in_progress').length
   const plannedCount = planned.length
-  const completionRate = plannedCount === 0 ? 0 : doneCount / plannedCount
+  // Cancelled ones don't count against the day, as in Reflect.
+  const completionRate = activePlanned.length === 0 ? 0 : doneCount / activePlanned.length
 
   const unplannedActualMinutes = actual
     .filter((block) => !block.plannedBlockId)

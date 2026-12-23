@@ -1,12 +1,26 @@
+import type { RecurringTask } from './tasks'
+
 export type Track = 'planned' | 'actual'
 
-export type BlockStatus = 'open' | 'done' | 'skipped'
+/**
+ * Stored values keep their original names so saved calendars still load.
+ * Shown to the user as Planned, Done and Cancelled. "In progress" is never chosen: an activity
+ * is in progress while the clock is inside it (amber), and an old saved 'in_progress' loads as
+ * planned. Plan rows still use it for a goal that is partly done.
+ */
+export type BlockStatus = 'open' | 'in_progress' | 'done' | 'skipped'
 
-export type SnapMinutes = 10 | 15 | 30 | 60
+export const STATUS_OPTIONS: { value: BlockStatus; label: string }[] = [
+  { value: 'open', label: 'Planned' },
+  { value: 'done', label: 'Done' },
+  { value: 'skipped', label: 'Cancelled' },
+]
+
+export type SnapMinutes = 5 | 10 | 15 | 30 | 60
 
 export type ZoomLevel = 0 | 1 | 2 | 3
 
-export type BlockSource = 'manual' | 'parser' | 'coach' | 'sample' | 'log'
+export type BlockSource = 'manual' | 'parser' | 'coach' | 'sample' | 'log' | 'assistant'
 
 export interface TimeBlock {
   id: string
@@ -17,10 +31,25 @@ export interface TimeBlock {
   durationMinutes: number
   status: BlockStatus
   plannedBlockId?: string
+  /** The Plan item this activity carries out, if it came from the Plan tab. */
+  planItemId?: string
   notes?: string
   source: BlockSource
   createdAt: string
   updatedAt: string
+  /** Set when it was ticked done while still on, so unticking can put everything back. */
+  finishedEarly?: FinishedEarly
+}
+
+export interface FinishedEarly {
+  /** Its planned length before it was cut off at the tick. */
+  durationMinutes: number
+  /** Later split pieces that came off the calendar because it was finished. */
+  removed: TimeBlock[]
+  /** What was started in the freed time (a new block's id). */
+  started?: string
+  /** A missed activity pulled into the freed time, and where it was before. */
+  moved?: { id: string; date: string; startMinutes: number }
 }
 
 export interface ReflectionAnswer {
@@ -40,12 +69,37 @@ export interface DayReflection {
 export interface AppSettings {
   zoom: ZoomLevel
   snapMinutes: SnapMinutes
+  /** Set once saved settings have been moved to 5-minute steps, so a later choice of 10 sticks. */
+  fiveMinuteSteps?: boolean
 }
+
+/** Something to do that has not been given a time yet. */
+export interface Activity {
+  id: string
+  title: string
+  durationMinutes: number
+  createdAt: string
+  /** 1 (do first) to 10 (whenever). Older saves have `list` instead; see priorityOf. */
+  priority?: number
+  /** Older saves only: which list it waited in before lists became priorities. */
+  list?: ActivityList
+  /** The Plan item it came from, carried onto the calendar when it is scheduled. */
+  planItemId?: string
+}
+
+/** Older saves only: the two lists that became priority 1 and priority 5. */
+export type ActivityList = 'asap' | 'unscheduled'
 
 export interface AppData {
   version: 1
   blocks: TimeBlock[]
   reflections: Record<string, DayReflection>
+  /** Repeating tasks. Optional so documents saved before tasks existed still load. */
+  tasks?: RecurringTask[]
+  /** Unscheduled activities waiting to be dragged onto the calendar. */
+  activities?: Activity[]
+  /** The Plan tab's tiers of activities. Optional so older saves still load. */
+  plan?: PlanItem[]
   settings: AppSettings
   sampleSeeded: boolean
   sampleCleared: boolean
@@ -64,12 +118,36 @@ export interface DaySummary {
   gapMinutes: number
 }
 
-export const SNAP_OPTIONS: SnapMinutes[] = [10, 15, 30, 60]
+export const SNAP_OPTIONS: SnapMinutes[] = [5, 10, 15, 30, 60]
 
-export const DURATION_PRESETS = [10, 15, 30, 60] as const
+export const DURATION_PRESETS = [5, 10, 15, 30, 60] as const
 
 export const ZOOM_PX_PER_MINUTE = [1.5, 2.3, 3.4, 4.8] as const
 
 export const DAY_MINUTES = 24 * 60
 
-export const MIN_DURATION = 10
+export const MIN_DURATION = 5
+
+/** How deep the Plan goes: level 1 activities, their level 2 subtasks, and level 3 under those. */
+export const MAX_PLAN_LEVEL = 3
+
+/** One activity in the Plan tab. Its level comes from its parents; siblings keep `order`. */
+export interface PlanItem {
+  id: string
+  title: string
+  /** The level above it; null for a level 1 activity. */
+  parentId: string | null
+  order: number
+  /** Length of this step; a parent with subtasks takes the total of its subtasks instead. */
+  durationMinutes: number
+  /** Ticked off in the Plan. Also done when every subtask is done or it is done on the calendar. */
+  done: boolean
+  createdAt: string
+  /** 1 (do first) to 10 (whenever); orders level 1 activities in the Unscheduled list. */
+  priority?: number
+  /**
+   * 'calendar': made for an activity added straight onto the calendar; it goes when that activity
+   * is deleted. 'plan' (or missing): made in the Plan or list, and stays until removed there.
+   */
+  origin?: 'plan' | 'calendar'
+}

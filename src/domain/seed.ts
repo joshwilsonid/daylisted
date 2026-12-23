@@ -18,7 +18,7 @@ const SAMPLE: SampleSpec[] = [
     startMinutes: 8 * 60,
     durationMinutes: 30,
     status: 'done',
-    notes: 'Scan calendar, pick the first real block.',
+    notes: 'Scan calendar, pick the first real activity.',
   },
   {
     track: 'planned',

@@ -2,6 +2,7 @@ import { requireIdentity } from '../cursor/identity.ts'
 import {
   ModelRequestError,
   completeWithHostedModel,
+  normalizeMode,
   normalizePrompt,
   publicModelStatus,
   resolveProvider,
@@ -13,7 +14,7 @@ const PRIVATE_HEADERS = {
   'content-type': 'application/json',
 }
 
-const MAX_BODY_BYTES = 16_384
+const MAX_BODY_BYTES = 65_536
 
 export async function handleModelStatus(request: Request): Promise<Response> {
   const identity = await requireIdentity(request)
@@ -30,9 +31,10 @@ export async function handleComplete(request: Request): Promise<Response> {
 
   try {
     const body = await readJsonBody(request)
-    const prompt = normalizePrompt(isRecord(body) ? body.prompt : undefined)
+    const mode = normalizeMode(isRecord(body) ? body.mode : undefined)
+    const prompt = normalizePrompt(isRecord(body) ? body.prompt : undefined, mode)
     const provider = resolveProvider(isRecord(body) ? body.provider : undefined)
-    const text = await completeWithHostedModel(prompt, provider)
+    const text = await completeWithHostedModel(prompt, provider, undefined, undefined, mode)
     return json({ text, provider: provider.id })
   } catch (error) {
     if (error instanceof ModelRequestError) {

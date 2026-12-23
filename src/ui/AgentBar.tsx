@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { classifyUtterance, findPlannedTitle } from '../ai/agent'
 import type { CoachResult } from '../ai/types'
-import { formatClock } from '../domain/time'
+import type { AssistantUndo } from '../domain/assistantActions'
+import { formatClock, formatLongDate } from '../domain/time'
 import { formatMinutes, formatRate } from '../domain/stats'
 import type { CalendarController } from '../state/useCalendar'
 import { getSpeechRecognition, speak, stopSpeaking, type SpeechRecognitionLike } from './speech'
@@ -20,6 +21,9 @@ interface ChatMessage {
   id: number
   role: 'user' | 'agent'
   text: string
+  /** Set when this reply changed the calendar and can still be undone. */
+  undo?: AssistantUndo
+  undone?: boolean
 }
 
 export function AgentBar({ calendar }: AgentBarProps) {
@@ -75,13 +79,61 @@ export function AgentBar({ calendar }: AgentBarProps) {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight })
   }, [messages, pendingCoach])
 
-  function pushMessage(role: ChatMessage['role'], text: string) {
-    setMessages((current) => [...current, { id: nextId.current++, role, text }])
+  function pushMessage(role: ChatMessage['role'], text: string, undo?: AssistantUndo) {
+    setMessages((current) => [...current, { id: nextId.current++, role, text, ...(undo ? { undo } : {}) }])
   }
 
-  function say(text: string, fromVoice: boolean) {
-    pushMessage('agent', text)
+  function say(text: string, fromVoice: boolean, undo?: AssistantUndo) {
+    pushMessage('agent', text, undo)
     if (fromVoice && speakRepliesRef.current) speak(text)
+  }
+
+  function undoMessage(message: ChatMessage) {
+    if (!message.undo || message.undone) return
+    calendar.undoAssistant(message.undo)
+    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, undone: true } : item)))
+  }
+
+  /** Hosted model: the assistant reads the calendar and the chat, then makes the changes. */
+  async function runAssistant(text: string, fromVoice: boolean) {
+    const assist = calendar.provider.assist?.bind(calendar.provider)
+    if (!assist) return
+    const history = messages.map((message) => ({
+      role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
+      text: message.undone ? `${message.text} (the user undid this)` : message.text,
+    }))
+    let result
+    try {
+      result = await assist({
+        today: calendar.today,
+        viewing: calendar.date,
+        nowMinutes: calendar.currentMinutes,
+        blocks: calendar.data.blocks,
+        history,
+        message: text,
+      })
+    } catch (caught) {
+      const reason = caught instanceof Error ? caught.message : 'The request failed.'
+      say(`I couldn't reach the assistant, so nothing changed. ${reason}`, fromVoice)
+      return
+    }
+    const undo = calendar.applyAssistant(result.actions) ?? undefined
+    let reply = result.reply || (undo ? 'Done.' : 'I didn’t change anything.')
+    if (result.rejected > 0) {
+      reply += ` (${result.rejected === 1 ? 'One change' : `${result.rejected} changes`} couldn’t be made.)`
+    }
+    say(reply, fromVoice, undo)
+  }
+
+  async function reflectFromMenu() {
+    if (busy) return
+    setBusy(true)
+    pushMessage('user', 'Reflect on today')
+    try {
+      await startReflection(false)
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function handleUtterance(raw: string, fromVoice: boolean) {
@@ -94,6 +146,11 @@ export function AgentBar({ calendar }: AgentBarProps) {
     try {
       if (reflection) {
         await continueReflection(text, fromVoice)
+        return
+      }
+
+      if (calendar.provider.assist) {
+        await runAssistant(text, fromVoice)
         return
       }
 
@@ -149,11 +206,11 @@ export function AgentBar({ calendar }: AgentBarProps) {
         )
         const block = planned.find((item) => item.title === match)
         if (!block) {
-          say(`I could not find a planned block called ${intent.title}.`, fromVoice)
+          say(`I could not find an activity called ${intent.title}.`, fromVoice)
           return
         }
-        calendar.logPlannedAsActual(block.id)
-        say(`Logged ${block.title} as actual.`, fromVoice)
+        calendar.setStatus(block.id, 'done')
+        say(`Marked ${block.title} done.`, fromVoice)
         return
       }
 
@@ -161,18 +218,20 @@ export function AgentBar({ calendar }: AgentBarProps) {
 
       const parsed = await calendar.provider.parseInput(text, {
         date: calendar.date,
+        today: calendar.today,
         nowMinutes: calendar.currentMinutes,
         snapMinutes: calendar.data.settings.snapMinutes,
       })
       if (!parsed.ok || !parsed.draft) {
-        say(parsed.error ?? 'I could not turn that into a calendar block.', fromVoice)
+        say(parsed.error ?? 'I could not turn that into an activity.', fromVoice)
         return
       }
+      const onDay = parsed.draft.date && parsed.draft.date !== calendar.date ? ` on ${formatLongDate(parsed.draft.date)}` : ''
       calendar.applyParsedDraft(parsed.draft)
-      const when = formatClock(parsed.draft.startMinutes)
+      const when = `${formatClock(parsed.draft.startMinutes)}${onDay}`
       say(
         parsed.draft.track === 'actual'
-          ? `Logged ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title}, ending around ${formatClock(parsed.draft.startMinutes + parsed.draft.durationMinutes)}.`
+          ? `Logged ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title}, ending around ${formatClock(parsed.draft.startMinutes + parsed.draft.durationMinutes)}${onDay}.`
           : `Planned ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title} at ${when}.`,
         fromVoice,
       )
@@ -288,14 +347,14 @@ export function AgentBar({ calendar }: AgentBarProps) {
   const latestAgent = [...messages].reverse().find((message) => message.role === 'agent')
 
   return (
-    <div className="bg-paper px-4 pb-4 pt-2" data-testid="agent-bar">
-      <div className="mx-auto flex max-w-3xl flex-col gap-2">
-        {messages.length > 0 ? (
-          <div
-            ref={threadRef}
-            className="flex max-h-40 flex-col gap-1.5 overflow-auto rounded-2xl border border-line bg-surface px-3 py-2"
-            data-testid="agent-thread"
-          >
+    <div className="pt-3" data-testid="agent-bar">
+      <div className="flex flex-col gap-2">
+        {/* The conversation shows above the composer once there is one; nothing until then. */}
+        <div
+          ref={threadRef}
+          className={`timeline-scroll ${messages.length ? 'flex' : 'hidden'} max-h-60 min-h-12 flex-col gap-1.5 overflow-auto rounded-2xl border border-line bg-surface px-3 py-2`}
+          data-testid="agent-thread"
+        >
             {messages.map((message) => (
               <div
                 key={message.id}
@@ -309,6 +368,17 @@ export function AgentBar({ calendar }: AgentBarProps) {
                 >
                   {message.text}
                 </p>
+                {message.undo ? (
+                  <button
+                    type="button"
+                    className="ml-1.5 self-end rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-50 disabled:hover:bg-transparent"
+                    onClick={() => undoMessage(message)}
+                    disabled={message.undone}
+                    data-testid="agent-undo"
+                  >
+                    {message.undone ? 'Undone' : 'Undo'}
+                  </button>
+                ) : null}
               </div>
             ))}
             {pendingCoach ? (
@@ -330,35 +400,34 @@ export function AgentBar({ calendar }: AgentBarProps) {
                 </button>
               </div>
             ) : null}
-          </div>
-        ) : null}
+        </div>
 
         <form
           ref={composerRef}
           onSubmit={onSubmit}
-          className="rounded-[28px] border border-[#e6e1d8] bg-white px-4 pb-3 pt-4 shadow-[0_8px_30px_rgba(28,25,21,0.06)]"
+          className="rounded-3xl border border-line bg-raised px-3 pb-2.5 pt-3 shadow-[0_8px_30px_rgba(0,0,0,0.35)]"
         >
           <textarea
             id="nl-input"
             data-testid="nl-input"
             rows={1}
-            className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[17px] leading-6 text-ink outline-none placeholder:text-[#9a958c]"
+            className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[15px] leading-6 text-ink outline-none placeholder:text-muted"
             placeholder={
               listening || dictating
                 ? 'Listening…'
                 : busy
                   ? 'Working…'
-                  : 'Ask Daylisted to plan, log, or unstick'
+                  : 'Plan, log, or get unstuck'
             }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={onKeyDown}
           />
-          <div className="flex items-center gap-2">
-            <div className="relative" data-menu-root>
+          <div className="flex items-center gap-1">
+            <div className="relative shrink-0" data-menu-root>
               <button
                 type="button"
-                className="grid h-9 w-9 place-items-center rounded-full bg-[#f1f0ec] text-[#5c584f]"
+                className="grid h-8 w-8 place-items-center rounded-full bg-surface text-ink"
                 aria-label="Quick actions"
                 data-testid="agent-plus"
                 onClick={() => {
@@ -369,18 +438,18 @@ export function AgentBar({ calendar }: AgentBarProps) {
                 <PlusIcon />
               </button>
               {plusOpen ? (
-                <div className="absolute bottom-11 left-0 z-30 w-52 rounded-2xl border border-line bg-white p-1 shadow-lg">
+                <div className="absolute bottom-10 left-0 z-30 w-52 rounded-2xl border border-line bg-raised p-1 shadow-2xl">
                   <MenuItem
-                    label="Plan 10 minutes"
+                    label="Plan 5 minutes"
                     onClick={() => {
-                      calendar.addQuickBlock('planned', 10)
+                      calendar.addQuickBlock('planned', 5)
                       setPlusOpen(false)
                     }}
                   />
                   <MenuItem
-                    label="Log 10 minutes"
+                    label="Log 5 minutes"
                     onClick={() => {
-                      calendar.addQuickBlock('actual', 10)
+                      calendar.addQuickBlock('actual', 5)
                       setPlusOpen(false)
                     }}
                   />
@@ -395,32 +464,33 @@ export function AgentBar({ calendar }: AgentBarProps) {
                     label="Reflect on today"
                     onClick={() => {
                       setPlusOpen(false)
-                      void handleUtterance('reflect on today', false)
+                      void reflectFromMenu()
                     }}
                   />
                 </div>
               ) : null}
             </div>
 
-            <div className="relative ml-auto" data-menu-root>
+            <div className="relative ml-auto min-w-0" data-menu-root>
               <button
                 type="button"
-                className="flex items-center gap-1.5 rounded-full px-2 py-1 text-sm text-[#3f3c36]"
+                className="flex max-w-full items-center gap-1 rounded-full px-1 py-1 text-[13px] text-ink"
+                title={modelLabel(calendar)}
                 data-testid="agent-model"
                 onClick={() => {
                   setModelOpen((open) => !open)
                   setPlusOpen(false)
                 }}
               >
-                <span className="h-2 w-2 rounded-full bg-[#3b82f6]" />
-                {modelLabel(calendar)}
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#3b82f6]" />
+                <span className="truncate">{modelLabel(calendar)}</span>
                 <ChevronIcon />
               </button>
               {modelOpen ? (
-                <div className="absolute bottom-11 right-0 z-30 w-56 rounded-2xl border border-line bg-white p-1 shadow-lg">
+                <div className="absolute bottom-10 right-0 z-30 w-56 rounded-2xl border border-line bg-raised p-1 shadow-2xl">
                   <button
                     type="button"
-                    className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper"
+                    className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-surface"
                     data-testid="agent-model-local"
                     onClick={() => {
                       calendar.setModelChoice('local')
@@ -434,7 +504,7 @@ export function AgentBar({ calendar }: AgentBarProps) {
                     <button
                       key={model.id}
                       type="button"
-                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-paper"
+                      className="flex w-full flex-col rounded-xl px-3 py-2 text-left hover:bg-surface"
                       data-testid={`agent-model-${model.id}`}
                       onClick={() => {
                         calendar.setModelChoice(model.id)
@@ -465,8 +535,8 @@ export function AgentBar({ calendar }: AgentBarProps) {
 
             <button
               type="button"
-              className={`grid h-9 w-9 place-items-center rounded-full ${
-                dictating ? 'bg-[#e7e4dc] text-now' : 'bg-[#f1f0ec] text-[#3f3c36]'
+              className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${
+                dictating ? 'bg-surface text-now' : 'bg-surface text-ink'
               }`}
               aria-label={dictating ? 'Stop dictation' : 'Dictate'}
               data-testid="agent-dictate"
@@ -476,8 +546,8 @@ export function AgentBar({ calendar }: AgentBarProps) {
             </button>
             <button
               type="button"
-              className={`grid h-10 w-10 place-items-center rounded-full text-white ${
-                listening ? 'bg-now' : 'bg-[#171717]'
+              className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${
+                listening ? 'bg-now text-white' : 'bg-accent text-accent-ink'
               }`}
               aria-label={listening ? 'Stop voice mode' : 'Start voice mode'}
               data-testid="agent-mic"
@@ -485,8 +555,15 @@ export function AgentBar({ calendar }: AgentBarProps) {
             >
               <WaveIcon />
             </button>
-            <button type="submit" className="sr-only" data-testid="nl-submit" disabled={busy || draft.trim() === ''}>
-              Send
+            <button
+              type="submit"
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-ink text-surface disabled:bg-surface disabled:text-muted"
+              aria-label="Send"
+              title="Send (Enter)"
+              data-testid="nl-submit"
+              disabled={busy || draft.trim() === ''}
+            >
+              <SendIcon />
             </button>
           </div>
         </form>
@@ -502,7 +579,7 @@ function modelLabel(calendar: CalendarController): string {
 
 function MenuItem({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-paper" onClick={onClick}>
+    <button type="button" className="block w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-surface" onClick={onClick}>
       {label}
     </button>
   )
@@ -518,7 +595,7 @@ function PlusIcon() {
 
 function ChevronIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className="shrink-0">
       <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   )
@@ -537,6 +614,14 @@ function WaveIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M3 6.5v3M5.5 4.5v7M8 3v10M10.5 5v6M13 6.5v3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+function SendIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }

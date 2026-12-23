@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  anthropicLabel,
   completeWithHostedModel,
   listHostedModels,
   normalizePrompt,
@@ -20,8 +21,17 @@ describe('hosted model config', () => {
       OPENAI_API_KEY: 'openai-key',
     })
     expect(models.map((model) => model.id)).toEqual(['anthropic', 'openai'])
-    expect(models[0]?.model).toBe('claude-sonnet-5-6')
+    expect(models[0]?.model).toBe('claude-opus-5-6')
+    expect(models[0]?.label).toBe('Claude Opus 5.6')
     expect(models[1]?.model).toBe('gpt-6.2-sol')
+  })
+
+  it('names the Claude model that ANTHROPIC_MODEL picks', () => {
+    const [model] = listHostedModels({ ANTHROPIC_API_KEY: 'key', ANTHROPIC_MODEL: 'claude-fable-5-2' })
+    expect(model?.model).toBe('claude-fable-5-2')
+    expect(model?.label).toBe('Claude Fable 5.2')
+    expect(anthropicLabel('claude-sonnet-5')).toBe('Claude Sonnet 5')
+    expect(anthropicLabel('my-custom-model')).toBe('my-custom-model')
   })
 
   it('hides key material from the public status', () => {
@@ -50,12 +60,17 @@ describe('hosted model calls', () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
       return new Response(
         JSON.stringify({
+          id: 'msg_1',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-sonnet-5-6',
+          stop_reason: 'end_turn',
           content: [
-            { type: 'thinking', thinking: 'hidden' },
+            { type: 'thinking', thinking: '' },
             { type: 'text', text: '{"title":"Outline"}' },
           ],
         }),
-        { status: 200 },
+        { status: 200, headers: { 'content-type': 'application/json' } },
       )
     })
 
@@ -76,7 +91,30 @@ describe('hosted model calls', () => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>
     expect(body.temperature).toBeUndefined()
     expect(body.model).toBe('claude-sonnet-5-6')
-    expect(JSON.stringify(init?.headers)).toContain('anthropic-key')
+    expect(body.max_tokens).toBe(8000)
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer anthropic-key')
+    expect(body.fallbacks).toBe('default')
+    expect(body.output_config).toEqual({ effort: 'low' })
+  })
+
+  it('asks Claude for the assistant JSON shape and rejects an unfinished reply', async () => {
+    const replies = ['end_turn', 'max_tokens', 'refusal']
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
+      const stop = replies.shift()
+      return new Response(
+        JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'm', stop_reason: stop, content: [{ type: 'text', text: '{"reply":"ok","actions":[]}' }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    })
+    const provider = { id: 'anthropic' as const, label: 'Claude', detail: 'Anthropic', model: 'claude-opus-5-6' }
+    const env = { ANTHROPIC_API_KEY: 'anthropic-key' }
+    const call = () => completeWithHostedModel('Plan', provider, env, fetchImpl as unknown as typeof fetch, 'assistant')
+
+    await expect(call()).resolves.toBe('{"reply":"ok","actions":[]}')
+    const body = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body)) as { output_config: { format: { type: string } } }
+    expect(body.output_config.format.type).toBe('json_schema')
+    await expect(call()).rejects.toThrow('incomplete')
+    await expect(call()).rejects.toThrow('declined')
   })
 
   it('reads an OpenAI chat completion', async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createAiProvider, syncProviderBlocks } from '../ai/createProvider'
 import { createHttpLlmClient } from '../ai/httpLlmClient'
 import {
@@ -11,35 +11,78 @@ import {
 } from '../ai/modelStatus'
 import type { CoachResult, ParsedBlockDraft } from '../ai/types'
 import {
-  actualForPlanned,
+  applyAssistantActions,
+  revertAssistantChanges,
+  type AssistantAction,
+  type AssistantUndo,
+} from '../domain/assistantActions'
+import {
   blocksForDate,
   createBlock,
   findNextFreeSlot,
   touchBlock,
 } from '../domain/blocks'
 import { createSampleDay } from '../domain/seed'
+import {
+  completeTask as completeTaskOccurrence,
+  createTask,
+  patchTask,
+  undoLastCompletion,
+  type Recurrence,
+  type RecurringTask,
+} from '../domain/tasks'
+import { missedBlocks, upcomingBlocks } from '../domain/insights'
+import { fitIn, makeRoom, resolveOverlaps } from '../domain/makeRoom'
+import { clampPriority, DEFAULT_PRIORITY } from '../domain/priority'
+import { calendarReady, nextUnscheduledStep, planPriority, rootOf, syncUniversal, unscheduledRoots } from '../domain/universal'
+import { copyBlock, pastePlan, type Clip } from '../domain/clipboard'
+import { canMove, childrenOf, leavesOf, levelOf, moveItem, newPlanItem, planStatus, subtreeIds } from '../domain/plan'
+import { extendOverruns, finishAtNow, restoreFinished, settleMove } from '../domain/reschedule'
 import { summarizeDay } from '../domain/stats'
-import { addDaysISO, nowMinutes, todayISO } from '../domain/time'
+import { addDaysISO, formatShortDate, nowMinutes, shortClock, todayISO } from '../domain/time'
 import type {
   AppData,
   BlockStatus,
   DayReflection,
+  PlanItem,
   SnapMinutes,
   TimeBlock,
   Track,
   ZoomLevel,
 } from '../domain/types'
+import { DAY_MINUTES, MAX_PLAN_LEVEL, MIN_DURATION } from '../domain/types'
 import { clearSampleDay, loadOrSeed, saveData } from '../storage/localStorageAdapter'
+import { loadHistory, saveHistory } from '../storage/historyStore'
+
+const UNDO_LIMIT = 100
+const UNDO_GROUP_MS = 800
+
+/** Marks slots of a ticked Plan item that were still to come, so they come off the calendar. */
+const AHEAD_MARK = '\u0000ahead'
 
 export interface ToastMessage {
   id: number
   text: string
+  /** Shown as an Undo button; the message then stays up longer. */
+  undo?: () => void
+  /** Any other one-click follow-up, such as "Break it down with AI". */
+  action?: { label: string; run: () => void }
 }
 
 export function useCalendar() {
-  const [data, setData] = useState<AppData>(() => loadOrSeed())
+  const [data, setData] = useState<AppData>(() => {
+    // One activity at a time, even for plans saved before every path enforced it.
+    const loaded = syncUniversal(loadOrSeed())
+    const blocks = resolveOverlaps(loaded.blocks)
+    return blocks === loaded.blocks ? loaded : syncUniversal({ ...loaded, blocks })
+  })
   const [date, setDate] = useState(() => todayISO())
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** Rows picked in the Plan (click, Cmd/Shift-click): what Backspace, copy, cut and duplicate act on. */
+  const [planPicked, setPlanPicked] = useState<Set<string>>(new Set())
+  // "Break it down with AI" from a refused drop, then schedule the new steps where it was dropped.
+  const breakDownRef = useRef<((id: string) => Promise<void>) | null>(null)
+  const pendingSchedule = useRef<{ id: string; startMinutes?: number; onDate: string } | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const [now, setNow] = useState(() => new Date())
   const [hostedModels, setHostedModels] = useState<HostedModelOption[]>([])
@@ -78,9 +121,32 @@ export function useCalendar() {
     syncProviderBlocks(provider, data.blocks)
   }, [provider, data.blocks])
 
+  // Running over: something not ticked when its time is up gets another 5 minutes, and the
+  // plans after it move along. Checked as the clock moves on (and once on opening).
+  const latest = useRef(data)
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 30_000)
-    return () => window.clearInterval(timer)
+    latest.current = data
+  }, [data])
+  const toldOverrun = useRef(new Set<string>())
+  useEffect(() => {
+    const tick = () => {
+      const at = new Date()
+      setNow(at)
+      const { extended } = extendOverruns(latest.current.blocks, at)
+      if (extended.length === 0) return
+      setData((current) => syncUniversal({ ...current, blocks: extendOverruns(current.blocks, at).blocks }))
+      const fresh = extended.find((block) => !toldOverrun.current.has(block.id))
+      if (fresh) {
+        toldOverrun.current.add(fresh.id)
+        setToast({ id: Date.now(), text: `“${fresh.title}” is running over: added 5 min. It keeps going until you tick it.` })
+      }
+    }
+    const first = window.setTimeout(tick, 500)
+    const timer = window.setInterval(tick, 30_000)
+    return () => {
+      window.clearTimeout(first)
+      window.clearInterval(timer)
+    }
   }, [])
 
   const showToast = useCallback((text: string) => {
@@ -89,7 +155,7 @@ export function useCalendar() {
 
   useEffect(() => {
     if (!toast) return
-    const timer = window.setTimeout(() => setToast(null), 3200)
+    const timer = window.setTimeout(() => setToast(null), toast.undo || toast.action ? 7000 : 3200)
     return () => window.clearTimeout(timer)
   }, [toast])
 
@@ -100,18 +166,86 @@ export function useCalendar() {
   const today = todayISO(now)
   const currentMinutes = nowMinutes(now)
 
-  const update = useCallback((recipe: (current: AppData) => AppData) => {
-    setData((current) => recipe(current))
+  // Undo history: the data as it was before each change. Changes close together (typing a title,
+  // the parts of one action) count as one step.
+  const past = useRef<AppData[]>([])
+  const future = useRef<AppData[]>([])
+  const lastChange = useRef(0)
+  // Kept across reloads: saved a moment after each change, and read back when the app opens.
+  const historySave = useRef<number | undefined>(undefined)
+  const keepHistory = useCallback(() => {
+    window.clearTimeout(historySave.current)
+    historySave.current = window.setTimeout(() => void saveHistory({ past: past.current, future: future.current }), 400)
   }, [])
+  useEffect(() => {
+    let cancelled = false
+    void loadHistory().then((saved) => {
+      // Anything done before it loaded comes after what was saved.
+      if (cancelled || !saved) return
+      past.current = [...saved.past, ...past.current].slice(-UNDO_LIMIT)
+      if (future.current.length === 0 && past.current.length === saved.past.length) future.current = saved.future
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Every change goes through the Plan sync, so each activity always has its place in the Plan.
+  const update = useCallback((recipe: (current: AppData) => AppData) => {
+    setData((current) => {
+      const next = syncUniversal(recipe(current))
+      if (next === current) return current
+      const at = Date.now()
+      // The same `current` can come through twice (React may run this twice): record it once.
+      if (at - lastChange.current > UNDO_GROUP_MS && past.current.at(-1) !== current) {
+        past.current = [...past.current.slice(-(UNDO_LIMIT - 1)), current]
+      }
+      lastChange.current = at
+      future.current = []
+      return next
+    })
+    keepHistory()
+  }, [keepHistory])
+
+  const undo = useCallback(() => {
+    const previous = past.current.at(-1)
+    if (!previous) {
+      setToast({ id: Date.now(), text: 'Nothing to undo.' })
+      return
+    }
+    past.current = past.current.slice(0, -1)
+    future.current = [...future.current, latest.current]
+    lastChange.current = 0
+    setData(previous)
+    keepHistory()
+    setToast({ id: Date.now(), text: 'Undone. ⌘⇧Z to redo.' })
+  }, [keepHistory])
+
+  const redo = useCallback(() => {
+    const next = future.current.at(-1)
+    if (!next) {
+      setToast({ id: Date.now(), text: 'Nothing to redo.' })
+      return
+    }
+    future.current = future.current.slice(0, -1)
+    past.current = [...past.current, latest.current]
+    lastChange.current = 0
+    setData(next)
+    keepHistory()
+    setToast({ id: Date.now(), text: 'Redone.' })
+  }, [keepHistory])
 
   const addBlock = useCallback(
     (input: {
       track: Track
+      /** Defaults to the day being viewed. */
+      date?: string
       title: string
       startMinutes: number
       durationMinutes: number
       source?: TimeBlock['source']
       plannedBlockId?: string
+      planItemId?: string
       notes?: string
       status?: BlockStatus
       exact?: boolean
@@ -123,15 +257,18 @@ export function useCalendar() {
         snapMinutes: data.settings.snapMinutes,
         ...blockInput,
       })
-      update((current) => ({ ...current, blocks: [...current.blocks, block] }))
+      // One activity at a time: anything it lands on is split around it or moved along.
+      const room = makeRoom(data.blocks, block)
+      update((current) => ({ ...current, blocks: [...makeRoom(current.blocks, block).blocks, block] }))
       if (select) setSelectedId(block.id)
+      if (room.split.length > 0) showToast(`Fitted “${block.title}” in: “${room.split[0]}” carries on after it.`)
       return block
     },
-    [date, data.settings.snapMinutes, update],
+    [date, data.blocks, data.settings.snapMinutes, showToast, update],
   )
 
   const addQuickBlock = useCallback(
-    (track: Track, durationMinutes = 10) => {
+    (track: Track, durationMinutes = 5) => {
       const start = findNextFreeSlot(
         data.blocks,
         date,
@@ -142,15 +279,15 @@ export function useCalendar() {
       )
       const block = addBlock({
         track,
-        title: track === 'actual' ? 'Logged activity' : 'New 10-minute block',
+        title: track === 'actual' ? 'Logged activity' : 'New activity',
         startMinutes: start,
         durationMinutes,
         source: 'manual',
       })
       showToast(
         track === 'actual'
-          ? `Logged a ${durationMinutes}-minute actual block.`
-          : `Added a ${durationMinutes}-minute planned block.`,
+          ? `Logged a ${durationMinutes}-minute activity.`
+          : `Planned a ${durationMinutes}-minute activity.`,
       )
       return block
     },
@@ -159,12 +296,128 @@ export function useCalendar() {
 
   const patchBlock = useCallback(
     (id: string, patch: Partial<TimeBlock>) => {
-      update((current) => ({
-        ...current,
-        blocks: current.blocks.map((block) => (block.id === id ? touchBlock(block, patch) : block)),
-      }))
+      update((current) => {
+        const block = current.blocks.find((item) => item.id === id)
+        const renamed = patch.title !== undefined && block?.planItemId && patch.title !== block.title
+        const resized =
+          patch.durationMinutes !== undefined &&
+          block?.planItemId &&
+          current.blocks.filter((entry) => entry.planItemId === block.planItemId && entry.status !== 'skipped').length === 1
+        return {
+          ...current,
+          blocks: current.blocks.map((item) => (item.id === id ? touchBlock(item, patch) : item)),
+          // Renaming on the calendar renames it in the Plan too.
+          plan:
+            renamed || resized
+              ? (current.plan ?? []).map((item) =>
+                  item.id === block?.planItemId
+                    ? {
+                        ...item,
+                        ...(renamed ? { title: patch.title ?? item.title } : {}),
+                        ...(resized ? { durationMinutes: patch.durationMinutes ?? item.durationMinutes } : {}),
+                      }
+                    : item,
+                )
+              : current.plan,
+        }
+      })
     },
     [update],
+  )
+
+  /**
+   * Finish moving an event: if it was moved later while unfinished, it goes back to Planned,
+   * and any time already spent on it stays behind as a done event.
+   */
+  const settleMovedBlock = useCallback(
+    (id: string, before: TimeBlock) => {
+      const after = data.blocks.find((block) => block.id === id)
+      if (!after) return
+      const { moved, done } = settleMove(before, after)
+      update((current) => ({
+        ...current,
+        // Wherever it lands, it's the only thing happening then: what it covers is split or moved along.
+        blocks: fitIn([...current.blocks.map((block) => (block.id === id ? moved : block)), ...(done ? [done] : [])], id),
+      }))
+      if (done) showToast(`Kept ${done.durationMinutes} min of “${done.title}” as done; the rest is planned for later.`)
+    },
+    [data.blocks, showToast, update],
+  )
+
+  /** Change an event's day or time in one step, as the edit panel does. */
+  /** Change an activity's length; if it now runs into the next one, that one moves along. */
+  const resizeBlock = useCallback(
+    (id: string, durationMinutes: number) => {
+      patchBlock(id, { durationMinutes })
+      update((current) => ({ ...current, blocks: fitIn(current.blocks, id) }))
+    },
+    [patchBlock, update],
+  )
+
+  const moveBlock = useCallback(
+    (id: string, patch: Pick<Partial<TimeBlock>, 'date' | 'startMinutes'>) => {
+      const before = data.blocks.find((block) => block.id === id)
+      if (!before) return
+      const { moved, done } = settleMove(before, touchBlock(before, patch))
+      update((current) => ({
+        ...current,
+        // Wherever it lands, it's the only thing happening then: what it covers is split or moved along.
+        blocks: fitIn([...current.blocks.map((block) => (block.id === id ? moved : block)), ...(done ? [done] : [])], id),
+      }))
+      if (done) showToast(`Kept ${done.durationMinutes} min of “${done.title}” as done; the rest is planned for later.`)
+    },
+    [data.blocks, showToast, update],
+  )
+
+  /**
+   * Take an activity off the calendar and put it back in Unscheduled at a priority. If it was
+   * running, the minutes already spent stay on the calendar as done; only the rest goes back.
+   * Logged and finished activities stay where they are.
+   */
+  const unscheduleBlock = useCallback(
+    (id: string, priority?: number) => {
+      const block = data.blocks.find((item) => item.id === id)
+      if (!block) return
+      if (block.track === 'actual' || block.status === 'done') {
+        showToast('Done activities stay on the calendar. Untick it first to move it.')
+        return
+      }
+      const running = block.date === today && block.startMinutes <= currentMinutes && currentMinutes < block.startMinutes + block.durationMinutes
+      const spent = running ? Math.floor((currentMinutes - block.startMinutes) / 5) * 5 : 0
+      const keep = spent >= MIN_DURATION && spent < block.durationMinutes
+      const rest = keep ? block.durationMinutes - spent : block.durationMinutes
+      update((current) => {
+        let plan = current.plan ?? []
+        const item = plan.find((entry) => entry.id === block.planItemId)
+        if (!item) return current
+        let blocks: TimeBlock[]
+        if (keep) {
+          // The part done stays on the calendar with this step; the rest becomes a new step after it.
+          blocks = current.blocks.map((entry) => (entry.id === id ? touchBlock(entry, { durationMinutes: spent, status: 'done' }) : entry))
+          const restItem: PlanItem = {
+            ...newPlanItem(plan, item.title, item.parentId, rest),
+            origin: 'plan',
+            priority: item.priority,
+          }
+          plan = moveItem([...plan, restItem], restItem.id, item.parentId, item.order + 1)
+        } else {
+          blocks = current.blocks.filter((entry) => entry.id !== id)
+          plan = plan.map((entry) => (entry.id === item.id ? { ...entry, origin: 'plan' as const } : entry))
+        }
+        if (priority !== undefined) {
+          const root = rootOf(plan, item.id)
+          if (root) plan = plan.map((entry) => (entry.id === root.id ? { ...entry, priority: clampPriority(priority) } : entry))
+        }
+        return { ...current, blocks, plan }
+      })
+      setSelectedId((current) => (current === id ? null : current))
+      showToast(
+        keep
+          ? `Kept ${spent} min of “${block.title}” as done; the other ${rest} min is back in Unscheduled.`
+          : `Moved “${block.title}” back to Unscheduled${priority !== undefined ? ` at priority ${clampPriority(priority)}` : ''}.`,
+      )
+    },
+    [currentMinutes, data.blocks, showToast, today, update],
   )
 
   const deleteBlock = useCallback(
@@ -176,50 +429,152 @@ export function useCalendar() {
           .map((block) => (block.plannedBlockId === id ? { ...block, plannedBlockId: undefined } : block)),
       }))
       setSelectedId((current) => (current === id ? null : current))
-      showToast('Block deleted.')
+      const block = data.blocks.find((item) => item.id === id)
+      const item = block?.planItemId ? (data.plan ?? []).find((entry) => entry.id === block.planItemId) : undefined
+      const others = data.blocks.some((entry) => entry.id !== id && entry.planItemId === block?.planItemId && entry.status !== 'skipped')
+      showToast(item && item.origin !== 'calendar' && !others ? `Took “${item.title}” off the calendar; it’s in Unscheduled and the Plan.` : 'Activity deleted.')
     },
-    [showToast, update],
+    [data.blocks, data.plan, showToast, update],
+  )
+
+  /**
+   * Finished early: the later, not-yet-started pieces of the same activity (left over from a split)
+   * aren't needed any more, so they come off the calendar.
+   */
+  const dropLaterParts = useCallback(
+    (blocks: TimeBlock[], finishedIds: Set<string>) => {
+      const items = new Set(blocks.filter((block) => finishedIds.has(block.id) && block.planItemId).map((block) => block.planItemId))
+      const isLaterPart = (block: TimeBlock) =>
+        !finishedIds.has(block.id) &&
+        !!block.planItemId &&
+        items.has(block.planItemId) &&
+        block.track === 'planned' &&
+        block.status === 'open' &&
+        (block.date > today || (block.date === today && block.startMinutes >= currentMinutes))
+      const removed = blocks.filter(isLaterPart)
+      if (removed.length === 0) return blocks
+      // Remember them on the finished block, so unticking brings them back.
+      return blocks
+        .filter((block) => !isLaterPart(block))
+        .map((block) =>
+          finishedIds.has(block.id) && block.finishedEarly
+            ? {
+                ...block,
+                finishedEarly: {
+                  ...block.finishedEarly,
+                  removed: [...block.finishedEarly.removed, ...removed.filter((piece) => piece.planItemId === block.planItemId)],
+                },
+              }
+            : block,
+        )
+    },
+    [currentMinutes, today],
+  )
+
+  /**
+   * Ticked done before its time: it's done, so it needs no time later. Its slots still to come
+   * leave the calendar, its step counts as done in the Plan, and Undo puts it all back.
+   */
+  const completeAhead = useCallback(
+    (block: TimeBlock) => {
+      const isAhead = (item: TimeBlock) =>
+        item.track === 'planned' &&
+        item.status === 'open' &&
+        (item.date > today || (item.date === today && item.startMinutes > currentMinutes))
+      const gone = data.blocks.filter((item) => item.id === block.id || (block.planItemId && item.planItemId === block.planItemId && isAhead(item)))
+      const goneIds = new Set(gone.map((item) => item.id))
+      const itemId = block.planItemId
+      const fromPlan = itemId ? (data.plan ?? []).find((entry) => entry.id === itemId && entry.origin !== 'calendar') : undefined
+      update((current) => ({
+        ...current,
+        blocks: current.blocks.filter((item) => !goneIds.has(item.id)),
+        plan: fromPlan ? (current.plan ?? []).map((entry) => (entry.id === fromPlan.id ? { ...entry, done: true } : entry)) : current.plan,
+      }))
+      setSelectedId((current) => (current && goneIds.has(current) ? null : current))
+      const minutes = gone.reduce((sum, item) => sum + item.durationMinutes, 0)
+      setToast({
+        id: Date.now(),
+        text: `Done ahead of time: “${block.title}”. Freed ${minutes} min on the calendar.`,
+        undo: () => {
+          update((current) => {
+            const ids = new Set(current.blocks.map((item) => item.id))
+            let blocks = [...current.blocks, ...gone.filter((item) => !ids.has(item.id))]
+            for (const item of gone) blocks = fitIn(blocks, item.id)
+            return {
+              ...current,
+              blocks,
+              plan: fromPlan ? (current.plan ?? []).map((entry) => (entry.id === fromPlan.id ? { ...entry, done: false } : entry)) : current.plan,
+            }
+          })
+          setToast({ id: Date.now(), text: `Put “${block.title}” back on the calendar.` })
+        },
+      })
+    },
+    [currentMinutes, data.blocks, data.plan, today, update],
+  )
+  const isAheadOfNow = useCallback(
+    (block: TimeBlock) => block.track === 'planned' && (block.date > today || (block.date === today && block.startMinutes > currentMinutes)),
+    [currentMinutes, today],
   )
 
   const setStatus = useCallback(
     (id: string, status: BlockStatus) => {
+      // Done while it's still on: it's finished now, so it ends now and frees the rest of its time.
+      const block = data.blocks.find((item) => item.id === id)
+      if (status === 'done' && block && block.status !== 'done' && isAheadOfNow(block)) {
+        completeAhead(block)
+        return
+      }
+      const finished = status === 'done' && block ? finishAtNow(block) : null
+      if (finished) {
+        update((current) => ({
+          ...current,
+          blocks: dropLaterParts(current.blocks.map((item) => (item.id === id ? finished : item)), new Set([id])),
+        }))
+        return
+      }
+      if (block?.status === 'done' && status !== 'done' && block.finishedEarly) {
+        update((current) => ({
+          ...current,
+          blocks: restoreFinished(current.blocks, id).map((item) => (item.id === id ? touchBlock(item, { status }) : item)),
+        }))
+        return
+      }
       patchBlock(id, { status })
     },
-    [patchBlock],
+    [completeAhead, data.blocks, dropLaterParts, isAheadOfNow, patchBlock, update],
   )
 
-  const logPlannedAsActual = useCallback(
-    (plannedId: string) => {
-      const planned = data.blocks.find((block) => block.id === plannedId)
-      if (!planned || planned.track !== 'planned') return
-      const existing = actualForPlanned(data.blocks, plannedId)
-      update((current) => {
-        const blocks = current.blocks.map((block) =>
-          block.id === plannedId ? touchBlock(block, { status: 'done' }) : block,
-        )
-        if (existing) return { ...current, blocks }
-        const actual = createBlock({
-          date: planned.date,
-          track: 'actual',
-          title: planned.title,
-          startMinutes: planned.startMinutes,
-          durationMinutes: planned.durationMinutes,
-          status: 'done',
-          plannedBlockId: planned.id,
-          source: 'log',
-          exact: true,
-        })
-        return { ...current, blocks: [...blocks, actual] }
-      })
-      showToast(`Logged “${planned.title}” as actual.`)
+  /** Make an assistant turn's changes. Returns what Undo needs, or null if nothing changed. */
+  const applyAssistant = useCallback(
+    (actions: AssistantAction[]): AssistantUndo | null => {
+      if (actions.length === 0) return null
+      const result = applyAssistantActions(data.blocks, actions)
+      if (result.undo.added.length === 0 && result.undo.previous.length === 0) return null
+      update((current) => ({ ...current, blocks: result.blocks }))
+      setSelectedId(null)
+      // Show the day that changed, so the change does not happen out of sight.
+      const [onlyDay] = result.dates
+      if (result.dates.length === 1 && onlyDay && onlyDay !== date) setDate(onlyDay)
+      return result.undo
     },
-    [data.blocks, showToast, update],
+    [data.blocks, date, update],
+  )
+
+  const undoAssistant = useCallback(
+    (undo: AssistantUndo) => {
+      update((current) => ({ ...current, blocks: revertAssistantChanges(current.blocks, undo) }))
+      setSelectedId(null)
+      showToast('Undid the assistant’s changes.')
+    },
+    [showToast, update],
   )
 
   const applyParsedDraft = useCallback(
     (draft: ParsedBlockDraft) => {
       const block = addBlock({
         track: draft.track,
+        date: draft.date ?? date,
         title: draft.title,
         startMinutes: draft.startMinutes,
         durationMinutes: draft.durationMinutes,
@@ -229,9 +584,11 @@ export function useCalendar() {
         select: false,
       })
       showToast(draft.explanation)
+      // Show the day the block went on, so it does not vanish from view.
+      if (draft.date && draft.date !== date) setDate(draft.date)
       return block
     },
-    [addBlock, showToast],
+    [addBlock, date, showToast],
   )
 
   const addCoachStarter = useCallback(
@@ -277,6 +634,621 @@ export function useCalendar() {
     },
     [date, showToast, summary, update],
   )
+
+  const tasks = useMemo(() => data.tasks ?? [], [data.tasks])
+
+  const updateTasks = useCallback(
+    (recipe: (tasks: RecurringTask[]) => RecurringTask[]) => {
+      update((current) => ({ ...current, tasks: recipe(current.tasks ?? []) }))
+    },
+    [update],
+  )
+
+  const addTask = useCallback(
+    (input: { title: string; notes?: string; recurrence: Recurrence; startDate?: string }) => {
+      const task = createTask({ ...input, startDate: input.startDate ?? today })
+      updateTasks((current) => [...current, task])
+      return task
+    },
+    [today, updateTasks],
+  )
+
+  const editTask = useCallback(
+    (id: string, patch: Parameters<typeof patchTask>[1]) => {
+      updateTasks((current) => current.map((task) => (task.id === id ? patchTask(task, patch, today) : task)))
+    },
+    [today, updateTasks],
+  )
+
+  const completeTask = useCallback(
+    (id: string) => {
+      const task = tasks.find((item) => item.id === id)
+      updateTasks((current) => current.map((item) => (item.id === id ? completeTaskOccurrence(item, today) : item)))
+      if (task) showToast(`Done: “${task.title}”. Next one is scheduled.`)
+    },
+    [showToast, tasks, today, updateTasks],
+  )
+
+  const undoTask = useCallback(
+    (id: string) => {
+      updateTasks((current) => current.map((item) => (item.id === id ? undoLastCompletion(item) : item)))
+    },
+    [updateTasks],
+  )
+
+  const deleteTask = useCallback(
+    (id: string) => {
+      updateTasks((current) => current.filter((item) => item.id !== id))
+      showToast('Task deleted.')
+    },
+    [showToast, updateTasks],
+  )
+
+  /** Unscheduled: level 1 Plan activities still waiting for a time, highest priority (1) first. */
+  const unscheduled = useMemo(() => unscheduledRoots(data.plan ?? [], data.blocks), [data.plan, data.blocks])
+  /** On the calendar and not done yet, soonest first. */
+  const upcoming = useMemo(() => upcomingBlocks(data.blocks, today, currentMinutes), [currentMinutes, data.blocks, today])
+
+  /** Set a level 1 activity's priority, 1 (do first) to 10 (whenever). */
+  const setPlanPriority = useCallback(
+    (id: string, priority: number) => {
+      update((current) => {
+        const plan = current.plan ?? []
+        const root = rootOf(plan, id)
+        if (!root) return current
+        return { ...current, plan: plan.map((item) => (item.id === root.id ? { ...item, priority: clampPriority(priority) } : item)) }
+      })
+    },
+    [update],
+  )
+
+  /** Planned events whose time passed without being ticked off: listed at the top of Unscheduled. */
+  /** Missed activities, highest priority first (then most recent): the order they get rescheduled in. */
+  const missed = useMemo(() => {
+    const plan = data.plan ?? []
+    const priorityOfBlock = (block: TimeBlock) => {
+      const root = block.planItemId ? rootOf(plan, block.planItemId) : undefined
+      return root ? planPriority(root) : DEFAULT_PRIORITY
+    }
+    return missedBlocks(data.blocks, today, currentMinutes)
+      .map((block, index) => ({ block, index, priority: priorityOfBlock(block) }))
+      .sort((a, b) => a.priority - b.priority || a.index - b.index)
+      .map(({ block }) => block)
+  }, [currentMinutes, data.blocks, data.plan, today])
+
+  /**
+   * Put an activity on the calendar as a planned block; without a start, use the next free slot.
+   * A missed event's id moves that event to the day being viewed instead.
+   */
+  const scheduleActivity = useCallback(
+    (id: string, startMinutes?: number) => {
+      const missedBlock = missed.find((item) => item.id === id)
+      if (missedBlock) {
+        const start =
+          startMinutes ??
+          findNextFreeSlot(
+            data.blocks.filter((item) => item.id !== id),
+            date,
+            'planned',
+            date === today ? currentMinutes : 9 * 60,
+            missedBlock.durationMinutes,
+            data.settings.snapMinutes,
+          )
+        // A missed event is no longer running, so nothing was spent on it to keep: just move it,
+        // making room for it like anything else that is added.
+        const moved = touchBlock(missedBlock, { date, startMinutes: start, status: 'open' })
+        update((current) => {
+          const others = current.blocks.filter((item) => item.id !== id)
+          return { ...current, blocks: [...makeRoom(others, moved).blocks, moved] }
+        })
+        showToast(`Rescheduled “${missedBlock.title}”.`)
+        return
+      }
+    },
+    [currentMinutes, data.blocks, data.settings.snapMinutes, date, missed, showToast, today, update],
+  )
+
+  /**
+   * Tick or untick a planned block. Ticking marks it done (red). Ticking one the clock is inside
+   * means it finished early: it is cut off at now, and the top Unscheduled item starts next.
+   */
+  const toggleBlockDone = useCallback(
+    (id: string) => {
+      const block = data.blocks.find((item) => item.id === id)
+      if (!block) return
+      // Logged (it happened): unticking means it didn't after all, so it becomes an unfinished
+      // plan at that time; ticking it again marks it done where it is.
+      if (block.track === 'actual') {
+        patchBlock(id, block.status === 'done' ? { track: 'planned', status: 'open', plannedBlockId: undefined } : { status: 'done' })
+        return
+      }
+      if (block.status === 'done') {
+        // Unticked: back to how it was planned, as if it had never been ticked.
+        if (block.finishedEarly) update((current) => ({ ...current, blocks: restoreFinished(current.blocks, id) }))
+        else patchBlock(id, { status: 'open' })
+        return
+      }
+      if (isAheadOfNow(block)) {
+        completeAhead(block)
+        return
+      }
+      const finished = finishAtNow(block)
+      if (!finished) {
+        patchBlock(id, { status: 'done' })
+        return
+      }
+
+      const blocks = dropLaterParts(data.blocks.map((item) => (item.id === id ? finished : item)), new Set([id]))
+      // Whatever matters most goes next: the top missed activity or the top unscheduled step,
+      // by priority; a missed one wins a tie, since it was already meant to be done.
+      const plan = data.plan ?? []
+      const priorityOfItem = (itemId: string | undefined) => {
+        const root = itemId ? rootOf(plan, itemId) : undefined
+        return root ? planPriority(root) : DEFAULT_PRIORITY
+      }
+      const topMissed = missed.find((item) => item.id !== id)
+      const topStep = nextUnscheduledStep(plan, data.blocks)
+      const missedFirst = topMissed && (!topStep || priorityOfItem(topMissed.planItemId) <= priorityOfItem(topStep.id))
+      const nextMissed = missedFirst ? topMissed : undefined
+      const nextActivity = missedFirst ? null : topStep
+      const next = nextMissed ?? nextActivity
+      if (!next) {
+        update((current) => ({
+          ...current,
+          blocks: dropLaterParts(current.blocks.map((item) => (item.id === id ? finished : item)), new Set([id])),
+        }))
+        return
+      }
+      // Start it right away if nothing else is planned then; otherwise in the next free slot.
+      const clashes = blocks.some(
+        (item) =>
+          item.date === today &&
+          item.track === 'planned' &&
+          item.status !== 'skipped' &&
+          item.id !== next.id &&
+          item.startMinutes < currentMinutes + next.durationMinutes &&
+          currentMinutes < item.startMinutes + item.durationMinutes,
+      )
+      const start = clashes
+        ? findNextFreeSlot(blocks, today, 'planned', currentMinutes, next.durationMinutes, data.settings.snapMinutes)
+        : currentMinutes
+      update((current) => {
+        const withFinished = dropLaterParts(current.blocks.map((item) => (item.id === id ? finished : item)), new Set([id]))
+        const note = (extra: Partial<NonNullable<TimeBlock['finishedEarly']>>) => (item: TimeBlock) =>
+          item.id === id && item.finishedEarly ? { ...item, finishedEarly: { ...item.finishedEarly, ...extra } } : item
+        if (nextMissed) {
+          return {
+            ...current,
+            blocks: withFinished
+              .map((item) => (item.id === nextMissed.id ? touchBlock(item, { date: today, startMinutes: start, status: 'open' }) : item))
+              .map(note({ moved: { id: nextMissed.id, date: nextMissed.date, startMinutes: nextMissed.startMinutes } })),
+          }
+        }
+        const added = createBlock({
+          date: today,
+          track: 'planned',
+          title: next.title,
+          startMinutes: start,
+          durationMinutes: next.durationMinutes,
+          planItemId: next.id,
+          source: 'manual',
+          exact: true,
+        })
+        return { ...current, blocks: [...withFinished.map(note({ started: added.id })), added] }
+      })
+      showToast(`Done early. Next up: “${next.title}” at ${shortClock(start)}.`)
+    },
+    [completeAhead, currentMinutes, data.blocks, data.plan, data.settings.snapMinutes, dropLaterParts, isAheadOfNow, missed, patchBlock, showToast, today, update],
+  )
+
+  // ---- Plan tab: activities in tiers (level 1 > level 2 > level 3) ----
+  const plan = useMemo(() => data.plan ?? [], [data.plan])
+  const [breakingDown, setBreakingDown] = useState<string | null>(null)
+
+  const addPlanItem = useCallback(
+    (title: string, parentId: string | null = null, durationMinutes?: number, priority?: number): PlanItem | null => {
+      const trimmed = title.trim()
+      if (!trimmed) return null
+      if (parentId && levelOf(plan, parentId) >= MAX_PLAN_LEVEL) {
+        showToast('Level 3 is the smallest step: it can’t have subtasks of its own.')
+        return null
+      }
+      const item: PlanItem = { ...newPlanItem(plan, trimmed, parentId, durationMinutes), origin: 'plan' }
+      if (parentId === null) item.priority = clampPriority(priority ?? DEFAULT_PRIORITY)
+      update((current) => {
+        const items = current.plan ?? []
+        return { ...current, plan: [...items, { ...item, order: childrenOf(items, parentId).length }] }
+      })
+      return item
+    },
+    [plan, showToast, update],
+  )
+
+  const editPlanItem = useCallback(
+    (id: string, patch: Partial<Pick<PlanItem, 'title' | 'durationMinutes'>>) => {
+      update((current) => ({
+        ...current,
+        plan: (current.plan ?? []).map((item) => (item.id === id ? { ...item, ...patch } : item)),
+        blocks: current.blocks.map((block) => {
+          if (block.planItemId !== id) return block
+          let next = patch.title === undefined ? block : touchBlock(block, { title: patch.title })
+          // A step on the calendar once (not split, not done) takes the new length there too.
+          const single = current.blocks.filter((entry) => entry.planItemId === id && entry.status !== 'skipped').length === 1
+          if (patch.durationMinutes !== undefined && single && block.status !== 'done' && block.status !== 'skipped') {
+            next = touchBlock(next, { durationMinutes: patch.durationMinutes })
+          }
+          return next
+        }),
+      }))
+    },
+    [update],
+  )
+
+  /** Remove Plan activities, with everything under them and their time on the calendar. Undo puts it all back. */
+  const deletePlanItems = useCallback(
+    (ids: string[]) => {
+      const picked = ids.map((id) => plan.find((entry) => entry.id === id)).filter((item): item is PlanItem => Boolean(item))
+      if (picked.length === 0) return
+      const gone = new Set(picked.flatMap((item) => subtreeIds(plan, item.id)))
+      const before = plan
+      const removedBlocks = data.blocks.filter((block) => block.planItemId && gone.has(block.planItemId))
+      update((current) => ({
+        ...current,
+        plan: (current.plan ?? []).filter((entry) => !gone.has(entry.id)),
+        blocks: current.blocks.filter((block) => !block.planItemId || !gone.has(block.planItemId)),
+      }))
+      const extra = gone.size - picked.length
+      const what = picked.length === 1 ? `“${picked[0].title}”` : `${picked.length} activities`
+      setToast({
+        id: Date.now(),
+        text: `Removed ${what}${extra ? ` and ${extra} step${extra === 1 ? '' : 's'} under ${picked.length === 1 ? 'it' : 'them'}` : ''}.`,
+        undo: () => {
+          update((current) => {
+            const now = current.plan ?? []
+            const kept = new Map(now.map((entry) => [entry.id, entry]))
+            // Back in their old places; anything added since stays, at the end.
+            const restored = before.filter((entry) => gone.has(entry.id) || kept.has(entry.id)).map((entry) => kept.get(entry.id) ?? entry)
+            const added = now.filter((entry) => !before.some((old) => old.id === entry.id))
+            const ids = new Set(current.blocks.map((block) => block.id))
+            return { ...current, plan: [...restored, ...added], blocks: [...current.blocks, ...removedBlocks.filter((block) => !ids.has(block.id))] }
+          })
+          setToast({ id: Date.now(), text: `Put back ${what}.` })
+        },
+      })
+    },
+    [plan, data.blocks, update],
+  )
+  const deletePlanItem = useCallback((id: string) => deletePlanItems([id]), [deletePlanItems])
+
+  /** Paste copied Plan activities after `afterId` (or at the end as goals); the copies end up picked. */
+  const pastePlanClip = useCallback(
+    (clip: Extract<Clip, { kind: 'plan' }>, afterId: string | null, verb = 'Pasted') => {
+      const { items, added } = pastePlan(plan, clip, afterId)
+      update((current) => ({ ...current, plan: items }))
+      setPlanPicked(new Set(added))
+      setSelectedId(null)
+      const first = clip.items.find((entry) => entry.id === clip.roots[0])
+      showToast(added.length === 1 ? `${verb} “${first?.title}”.` : `${verb} ${added.length} activities.`)
+      return added
+    },
+    [plan, showToast, update],
+  )
+
+  /**
+   * Paste copied calendar activities: straight after `afterId` (later ones move along), or else at
+   * the next free time on the day being viewed. The copy ends up selected.
+   */
+  const pasteBlockClip = useCallback(
+    (blocks: TimeBlock[], afterId: string | null, verb = 'Pasted') => {
+      const after = afterId ? data.blocks.find((block) => block.id === afterId) : undefined
+      let next = data.blocks
+      let last: TimeBlock | null = null
+      let at = after ? { date: after.date, start: after.startMinutes + after.durationMinutes } : null
+      for (const source of blocks) {
+        const day = at?.date ?? date
+        const from = at?.start ?? (day === today ? Math.ceil(currentMinutes / MIN_DURATION) * MIN_DURATION : 9 * 60)
+        const start = at
+          ? Math.min(from, 24 * 60 - source.durationMinutes)
+          : findNextFreeSlot(next, day, 'planned', from, source.durationMinutes, data.settings.snapMinutes)
+        const copy = copyBlock(source, plan, { date: day, startMinutes: start })
+        const future = day > today || (day === today && start >= currentMinutes)
+        if (future) copy.track = 'planned'
+        next = [...makeRoom(next, copy).blocks, copy]
+        last = copy
+        at = { date: day, start: start + copy.durationMinutes }
+      }
+      if (!last) return
+      const placed = next
+      update((current) => ({ ...current, blocks: placed }))
+      setSelectedId(last.id)
+      setPlanPicked(new Set())
+      if (last.date !== date) setDate(last.date)
+      showToast(`${verb} “${last.title}” at ${shortClock(last.startMinutes)}.`)
+    },
+    [data.blocks, data.settings.snapMinutes, date, today, currentMinutes, plan, showToast, update],
+  )
+
+  /** Drag-and-drop in the Plan: put an item under a new parent (null for level 1) at a position. */
+  const movePlanItem = useCallback(
+    (id: string, parentId: string | null, index: number) => {
+      if (!canMove(plan, id, parentId)) {
+        showToast('That would go deeper than level 3.')
+        return
+      }
+      update((current) => ({ ...current, plan: moveItem(current.plan ?? [], id, parentId, index) }))
+    },
+    [plan, showToast, update],
+  )
+
+  const togglePlanDone = useCallback(
+    (id: string) => {
+      const done = planStatus(plan, data.blocks, id) === 'done'
+      const ids = new Set(subtreeIds(plan, id))
+      // The calendar follows the tick: its slots for these steps become done, or go back to planned.
+      update((current) => ({
+        ...current,
+        plan: (current.plan ?? []).map((item) =>
+          item.id === id ? { ...item, done: !done } : done && ids.has(item.id) ? { ...item, done: false } : item,
+        ),
+        blocks: (() => {
+          if (done) {
+            // Unticked: anything finished early goes back to its plan; the rest back to planned.
+            let next = current.blocks
+            for (const block of current.blocks) {
+              if (!block.planItemId || !ids.has(block.planItemId) || block.status !== 'done') continue
+              next = block.finishedEarly
+                ? restoreFinished(next, block.id)
+                : next.map((item) => (item.id === block.id ? touchBlock(item, { status: 'open' }) : item))
+            }
+            return next
+          }
+          // Steps that are on right now end now; their later split pieces aren't needed, so they go.
+          const runningNow = current.blocks.filter(
+            (block) => block.planItemId && ids.has(block.planItemId) && block.status !== 'skipped' && finishAtNow(block),
+          )
+          const later = new Set(dropLaterParts(current.blocks, new Set(runningNow.map((block) => block.id))).map((block) => block.id))
+          const finishedNow = new Set<string>()
+          const next = current.blocks.filter((block) => later.has(block.id)).map((block) => {
+            if (!block.planItemId || !ids.has(block.planItemId) || block.status === 'skipped') return block
+            if (!done && block.status !== 'done') {
+              // Ticked while it's on: it ends now, not at its planned end.
+              const finished = finishAtNow(block)
+              if (finished) {
+                finishedNow.add(block.id)
+                return finished
+              }
+              // Still to come: done already, so it needs no time; it leaves the calendar below.
+              if (isAheadOfNow(block)) return { ...block, status: 'skipped' as const, notes: AHEAD_MARK }
+              return touchBlock(block, { status: 'done' })
+            }
+            if (done && block.status === 'done') return touchBlock(block, { status: 'open' })
+            return block
+          })
+          const kept = next.filter((block) => block.notes !== AHEAD_MARK)
+          return finishedNow.size ? dropLaterParts(kept, finishedNow) : kept
+        })(),
+      }))
+    },
+    [data.blocks, dropLaterParts, isAheadOfNow, plan, update],
+  )
+
+  /** Titles above an item, top first. */
+  const planPath = useCallback(
+    (id: string) => {
+      const titles: string[] = []
+      let current = plan.find((item) => item.id === id)
+      while (current?.parentId) {
+        const parentId: string = current.parentId
+        const parent = plan.find((item) => item.id === parentId)
+        if (!parent) break
+        titles.unshift(parent.title)
+        current = parent
+      }
+      return titles
+    },
+    [plan],
+  )
+
+  /**
+   * Put a Plan item on the calendar. Its smallest steps go in one after another, in order,
+   * skipping any already done or already scheduled; each carries the path above it as a note.
+   */
+  const schedulePlanItem = useCallback(
+    (id: string, startMinutes?: number, onDate: string = date) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      const live = new Set(
+        data.blocks.filter((block) => block.planItemId && block.status !== 'skipped').map((block) => block.planItemId),
+      )
+      const waiting = leavesOf(plan, id).filter((leaf) => !live.has(leaf.id) && planStatus(plan, data.blocks, leaf.id) !== 'done')
+      if (waiting.length === 0) {
+        showToast(`Everything in “${item.title}” is already done or on the calendar.`)
+        return
+      }
+      // Only steps go on the calendar: a goal or milestone needs steps under it first.
+      const steps = waiting.filter((leaf) => calendarReady(plan, leaf))
+      const needSteps = waiting.filter((leaf) => !calendarReady(plan, leaf))
+      if (steps.length === 0) {
+        const first = needSteps[0]
+        const kind = levelOf(plan, first.id) === 1 ? 'goal' : 'milestone'
+        setToast({
+          id: Date.now(),
+          text: `“${first.title}” is a ${kind}: only steps go on the calendar. Add its steps first.`,
+          action: provider.breakDown
+            ? {
+                label: 'Break it down with AI',
+                run: () => {
+                  // Once the steps arrive, they go on the calendar where this was dropped.
+                  pendingSchedule.current = { id, startMinutes, onDate }
+                  void breakDownRef.current?.(first.id)
+                  setToast(null)
+                },
+              }
+            : undefined,
+        })
+        return
+      }
+      const total = steps.reduce((sum, leaf) => sum + leaf.durationMinutes, 0)
+      const from = onDate === today ? currentMinutes : 9 * 60
+      const start = Math.max(
+        0,
+        Math.min(
+          startMinutes ?? findNextFreeSlot(data.blocks, onDate, 'planned', from, total, data.settings.snapMinutes),
+          DAY_MINUTES - total,
+        ),
+      )
+      update((current) => {
+        let blocks = current.blocks
+        let at = start
+        for (const leaf of steps) {
+          const path = planPath(leaf.id)
+          const block = createBlock({
+            date: onDate,
+            track: 'planned',
+            title: leaf.title,
+            startMinutes: at,
+            durationMinutes: leaf.durationMinutes,
+            planItemId: leaf.id,
+            notes: path.length ? path.join(' › ') : undefined,
+            source: 'manual',
+            exact: true,
+          })
+          blocks = [...makeRoom(blocks, block).blocks, block]
+          at += leaf.durationMinutes
+        }
+        return { ...current, blocks }
+      })
+      const scheduled =
+        steps.length === 1
+          ? `Scheduled “${steps[0].title}” at ${shortClock(start)}.`
+          : `Scheduled “${item.title}”: ${steps.length} steps from ${shortClock(start)}.`
+      showToast(
+        needSteps.length
+          ? `${scheduled} Not “${needSteps[0].title}”${needSteps.length > 1 ? ` and ${needSteps.length - 1} more` : ''}: add steps to it first.`
+          : scheduled,
+      )
+    },
+    [currentMinutes, data.blocks, data.settings.snapMinutes, date, plan, planPath, provider, showToast, today, update],
+  )
+
+  /**
+   * Give a Plan activity a day and start. If it's already on the calendar, all its unfinished
+   * slots move together, keeping their spacing; if not, its steps are scheduled from there.
+   */
+  const setPlanItemTime = useCallback(
+    (id: string, onDate: string, startMinutes: number) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      const ids = new Set(subtreeIds(plan, id))
+      const live = data.blocks
+        .filter((block) => block.planItemId && ids.has(block.planItemId) && block.status !== 'done' && block.status !== 'skipped' && block.track === 'planned')
+        .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+      if (live.length === 0) {
+        schedulePlanItem(id, startMinutes, onDate)
+        return
+      }
+      const first = live[0]
+      const delta = startMinutes - first.startMinutes
+      const moving = new Set(live.map((block) => block.id))
+      update((current) => {
+        const moved = current.blocks
+          .filter((block) => moving.has(block.id))
+          .map((block) =>
+            touchBlock(block, {
+              date: onDate,
+              startMinutes: Math.max(0, Math.min(DAY_MINUTES - block.durationMinutes, block.startMinutes + delta)),
+              status: 'open',
+            }),
+          )
+        let blocks = current.blocks.filter((block) => !moving.has(block.id))
+        for (const block of moved) blocks = [...makeRoom(blocks, block).blocks, block]
+        return { ...current, blocks }
+      })
+      showToast(`Moved “${item.title}” to ${onDate === today ? 'today' : formatShortDate(onDate)} at ${shortClock(startMinutes)}.`)
+    },
+    [data.blocks, plan, schedulePlanItem, showToast, today, update],
+  )
+
+  /** Take a Plan item and its steps off the calendar (anything not done), back to Unscheduled. */
+  const unschedulePlanItem = useCallback(
+    (id: string, priority?: number) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      const ids = new Set(subtreeIds(plan, id))
+      const removed = data.blocks.filter(
+        (block) => block.planItemId && ids.has(block.planItemId) && block.status !== 'done' && block.track === 'planned',
+      ).length
+      update((current) => {
+        let items = (current.plan ?? []).map((entry) => (ids.has(entry.id) ? { ...entry, origin: 'plan' as const } : entry))
+        if (priority !== undefined) {
+          const root = rootOf(items, id)
+          if (root) items = items.map((entry) => (entry.id === root.id ? { ...entry, priority: clampPriority(priority) } : entry))
+        }
+        return {
+          ...current,
+          plan: items,
+          blocks: current.blocks.filter(
+            (block) => !(block.planItemId && ids.has(block.planItemId) && block.status !== 'done' && block.track === 'planned'),
+          ),
+        }
+      })
+      showToast(removed ? `Took “${item.title}” off the calendar; it’s in Unscheduled.` : `“${item.title}” is in Unscheduled.`)
+    },
+    [data.blocks, plan, showToast, update],
+  )
+
+  /** "Use AI": ask Claude to break an item into level 2 and level 3 steps. */
+  const breakDownPlanItem = useCallback(
+    async (id: string) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      const level = levelOf(plan, id)
+      if (level >= MAX_PLAN_LEVEL) {
+        showToast('Level 3 is the smallest step: it can’t be broken down further.')
+        return
+      }
+      if (!provider.breakDown) {
+        showToast('Use AI needs Claude connected. Add the steps yourself for now.')
+        return
+      }
+      setBreakingDown(id)
+      try {
+        const steps = await provider.breakDown({
+          title: item.title,
+          level,
+          parents: planPath(id),
+          existing: childrenOf(plan, id).map((child) => child.title),
+        })
+        update((current) => {
+          let items = current.plan ?? []
+          const add = (step: (typeof steps)[number], parentId: string) => {
+            const created = newPlanItem(items, step.title, parentId, step.minutes)
+            items = [...items, created]
+            for (const inner of step.steps) add(inner, created.id)
+          }
+          for (const step of steps) add(step, id)
+          return { ...current, plan: items }
+        })
+        showToast(`Broke “${item.title}” into ${steps.length} steps. Drag them to rearrange.`)
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : 'The AI couldn’t break that down.')
+      } finally {
+        setBreakingDown(null)
+      }
+    },
+    [plan, planPath, provider, showToast, update],
+  )
+
+  // "Break it down with AI" from a refused drop: schedule the new steps once they're in the Plan.
+  useEffect(() => {
+    breakDownRef.current = breakDownPlanItem
+  }, [breakDownPlanItem])
+  useEffect(() => {
+    const pending = pendingSchedule.current
+    if (!pending || breakingDown) return
+    pendingSchedule.current = null
+    if (leavesOf(plan, pending.id).some((leaf) => calendarReady(plan, leaf))) schedulePlanItem(pending.id, pending.startMinutes, pending.onDate)
+  }, [plan, breakingDown, schedulePlanItem])
 
   const setZoom = useCallback(
     (zoom: ZoomLevel) => {
@@ -332,12 +1304,47 @@ export function useCalendar() {
     addBlock,
     addQuickBlock,
     patchBlock,
+    moveBlock,
+    resizeBlock,
+    settleMovedBlock,
     deleteBlock,
+    unscheduleBlock,
     setStatus,
-    logPlannedAsActual,
     applyParsedDraft,
+    applyAssistant,
+    undoAssistant,
     addCoachStarter,
     saveReflection,
+    tasks,
+    addTask,
+    editTask,
+    completeTask,
+    undoTask,
+    deleteTask,
+    unscheduled,
+    upcoming,
+    setPlanPriority,
+    missed,
+    plan,
+    breakingDown,
+    addPlanItem,
+    editPlanItem,
+    deletePlanItem,
+    deletePlanItems,
+    undo,
+    redo,
+    pastePlanClip,
+    pasteBlockClip,
+    planPicked,
+    setPlanPicked,
+    movePlanItem,
+    togglePlanDone,
+    schedulePlanItem,
+    unschedulePlanItem,
+    setPlanItemTime,
+    breakDownPlanItem,
+    scheduleActivity,
+    toggleBlockDone,
     setZoom,
     setSnap,
     clearSample,

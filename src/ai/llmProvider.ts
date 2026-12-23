@@ -1,6 +1,10 @@
+import { buildBreakdownPrompt, parseBreakdownReply } from './breakdown'
+import { buildAssistantPrompt, parseAssistantReply, type AssistantRequest, type AssistantResult } from './assistant'
 import { LocalAiProvider } from './localProvider'
 import type {
   AiProvider,
+  BreakdownRequest,
+  BreakdownStep,
   CoachContext,
   CoachResult,
   LlmClient,
@@ -9,7 +13,7 @@ import type {
   ParsedBlockDraft,
 } from './types'
 import type { DaySummary, Track } from '../domain/types'
-import { normalizeDuration, clampStart } from '../domain/time'
+import { normalizeDuration, clampStart, formatClock, parseISODate, todayISO } from '../domain/time'
 
 function extractJson(text: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text)
@@ -18,6 +22,17 @@ function extractJson(text: string): unknown {
   const end = raw.lastIndexOf('}')
   if (start === -1 || end === -1) throw new Error('No JSON object in LLM response')
   return JSON.parse(raw.slice(start, end + 1)) as unknown
+}
+
+/** A real calendar date written as YYYY-MM-DD, or null. */
+function asISODate(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  return todayISO(parseISODate(value)) === value ? value : null
+}
+
+function describeDay(iso: string): string {
+  const weekday = parseISODate(iso).toLocaleDateString('en-US', { weekday: 'long' })
+  return `${weekday} ${iso}`
 }
 
 function asTrack(value: unknown): Track | null {
@@ -40,13 +55,28 @@ export class LlmAiProvider implements AiProvider {
     this.fallback.setBlocks(blocks)
   }
 
+  /** No local fallback: a failed request makes no changes rather than guessing. */
+  async assist(request: AssistantRequest): Promise<AssistantResult> {
+    const { prompt, refs } = buildAssistantPrompt(request)
+    const text = await this.llm.complete(prompt, 'assistant')
+    return parseAssistantReply(text, refs, request.viewing)
+  }
+
+  async breakDown(request: BreakdownRequest): Promise<BreakdownStep[]> {
+    const text = await this.llm.complete(buildBreakdownPrompt(request), 'breakdown')
+    return parseBreakdownReply(text, request.level)
+  }
+
   async parseInput(text: string, context: ParseContext): Promise<ParseResult> {
     try {
       const response = await this.llm.complete(
         [
           'Parse the user text into one calendar block. Reply with JSON only.',
-          'Schema: {"track":"planned"|"actual","title":string,"startMinutes":number,"durationMinutes":number}',
-          `Date: ${context.date}. Now: ${context.nowMinutes} minutes from midnight. Snap: ${context.snapMinutes}.`,
+          'Schema: {"track":"planned"|"actual","date":"YYYY-MM-DD","title":string,"startMinutes":number,"durationMinutes":number}',
+          'track is "actual" for something the user already did and "planned" for something they intend to do.',
+          'date is the day the user names, such as "tomorrow", "Friday" or "the 23rd", worked out from today. If they name no day, use the day they are viewing.',
+          'startMinutes counts minutes from midnight on that date.',
+          `Today: ${describeDay(context.today)}. Viewing: ${describeDay(context.date)}. Time now: ${formatClock(context.nowMinutes)} (${context.nowMinutes} minutes from midnight). Snap: ${context.snapMinutes} minutes.`,
           `Text: ${text}`,
         ].join('\n'),
       )
@@ -58,6 +88,7 @@ export class LlmAiProvider implements AiProvider {
       const startMinutes = clampStart(Number(parsed.startMinutes) || context.nowMinutes, durationMinutes)
       const draft: ParsedBlockDraft = {
         track,
+        date: asISODate(parsed.date) ?? context.date,
         title,
         startMinutes,
         durationMinutes,

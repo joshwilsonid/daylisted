@@ -3,23 +3,38 @@
 @theme {
   --font-sans: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --color-paper: #f3f0e8;
-  --color-surface: #fffdf8;
-  --color-ink: #1c1915;
-  --color-muted: #6f675c;
-  --color-line: #e4ddd0;
-  --color-planned: #31405c;
-  --color-planned-soft: #e6ebf4;
-  --color-actual: #1d5c4a;
-  --color-actual-soft: #dceee6;
-  --color-now: #c4512c;
-  --color-accent: #1f4d45;
+  /* Dark calendar theme */
+  --color-paper: #1e1f20;
+  --color-surface: #131314;
+  --color-raised: #2a2b2e;
+  --color-ink: #e3e3e3;
+  --color-muted: #9aa0a6;
+  --color-line: #303134;
+  /* Calendars */
+  --color-planned: #e8542b;
+  --color-planned-soft: #3a2219;
+  --color-actual: #0f9d58;
+  --color-actual-soft: #15301f;
+  --color-task: #3b82d6;
+  --color-task-soft: #182a40;
+  --color-done: #3c4043;
+  /* Status lights: green = go (not done yet), amber = happening now, red = stop (done) */
+  --color-status-todo: #1e8e3e;
+  --color-status-doing: #f9ab00;
+  --color-status-done: #d93025;
+  --color-now: #f0533f;
+  --color-accent: #a8c7fa;
+  --color-accent-ink: #062e6f;
 }
 
 html,
 body,
 #root {
   min-height: 100%;
+}
+
+html {
+  color-scheme: dark;
 }
 
 body {
@@ -38,11 +53,11 @@ select {
 
 .timeline-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #cfc6b6 transparent;
+  scrollbar-color: #4a4c50 transparent;
 }
 
 .block-card {
-  box-shadow: 0 1px 0 rgba(28, 25, 21, 0.04);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
   min-height: 0;
 }
 

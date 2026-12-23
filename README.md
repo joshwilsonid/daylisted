@@ -7,7 +7,7 @@ Desktop-first calendar for moving from inaction to action. Plan the day, log wha
 - Zoomable single-day timeline with 10-minute minimum blocks
 - Separate Planned and Actual tracks
 - Bottom voice agent for plans, logs, unstick coaching, and reflection
-- Model picker for the local coach, Claude Sonnet 5.6, or GPT-6.2 Sol
+- Model picker for the local coach, Claude Opus 5.6, or GPT-6.2 Sol
 - Typed fallback when the microphone is unavailable
 - Daily reflection with planned vs actual minutes and completion rate
 - Local persistence and a clearable sample day

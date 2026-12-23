@@ -3,6 +3,7 @@ import { parseNaturalLanguage } from './localParser'
 
 const context = {
   date: '2026-12-21',
+  today: '2026-12-21',
   nowMinutes: 14 * 60 + 7,
   snapMinutes: 10 as const,
 }

@@ -10,9 +10,12 @@ export function emptyData(): AppData {
     version: 1,
     blocks: [],
     reflections: {},
+    tasks: [],
+    activities: [],
     settings: {
       zoom: 2,
-      snapMinutes: 10,
+      snapMinutes: 5,
+      fiveMinuteSteps: true,
     },
     sampleSeeded: false,
     sampleCleared: false,
@@ -47,7 +50,15 @@ export function saveData(data: AppData, storage: Pick<Storage, 'setItem'> = loca
   storage.setItem(STORAGE_KEY, JSON.stringify(data))
 }
 
-function withSampleIfNeeded(data: AppData, storage: WritableStorage, now: Date): AppData {
+/** Everything moves in 5-minute steps: no other step size is kept, whatever was saved before. */
+function withFiveMinuteSteps(data: AppData): AppData {
+  if (data.settings.snapMinutes === 5 && data.settings.fiveMinuteSteps) return data
+  return { ...data, settings: { ...data.settings, snapMinutes: 5, fiveMinuteSteps: true } }
+}
+
+function withSampleIfNeeded(stored: AppData, storage: WritableStorage, now: Date): AppData {
+  const data = withFiveMinuteSteps(stored)
+  if (data !== stored) saveData(data, storage)
   if (data.sampleSeeded || data.sampleCleared || data.blocks.length > 0) return data
   const seeded: AppData = {
     ...data,

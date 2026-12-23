@@ -1,4 +1,13 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { ASSISTANT_SCHEMA, BREAKDOWN_SCHEMA } from './assistantSchema.ts'
+
 export type HostedProviderId = 'anthropic' | 'openai'
+
+/**
+ * plain: free text. assistant: a JSON reply in ASSISTANT_SCHEMA for the calendar assistant.
+ * breakdown: subtasks in BREAKDOWN_SCHEMA for the Plan tab.
+ */
+export type CompletionMode = 'plain' | 'assistant' | 'breakdown'
 
 export interface HostedModel {
   id: HostedProviderId
@@ -14,11 +23,16 @@ export interface ModelEnv {
   OPENAI_MODEL?: string
 }
 
-const DEFAULT_ANTHROPIC_MODEL = 'claude-sonnet-5-6'
+const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-6'
 const DEFAULT_OPENAI_MODEL = 'gpt-6.2-sol'
 const MAX_PROMPT_CHARS = 6000
+// The assistant prompt carries the week's events and the recent conversation.
+const MAX_ASSISTANT_PROMPT_CHARS = 40_000
 const MAX_OUTPUT_TOKENS = 2048
-const UPSTREAM_TIMEOUT_MS = 20_000
+// Claude always thinks before replying, and thinking counts against max_tokens.
+const ANTHROPIC_MAX_OUTPUT_TOKENS = 8000
+const UPSTREAM_TIMEOUT_MS = 40_000
+const ASSISTANT_EFFORT = 'low' as const
 
 const SYSTEM_PROMPT =
   'You are the Daylisted calendar coach. Follow the user instructions exactly and reply with the requested format only.'
@@ -32,6 +46,14 @@ export function readModelEnv(env: NodeJS.ProcessEnv = process.env): ModelEnv {
   }
 }
 
+/** "claude-opus-5-6" → "Claude Opus 5.6"; any other id is shown as written. */
+export function anthropicLabel(model: string): string {
+  const match = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(model)
+  if (!match) return model
+  const [, family = '', major, minor] = match
+  return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${minor ? `${major}.${minor}` : major}`
+}
+
 function present(value: string | undefined): string {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -39,11 +61,12 @@ function present(value: string | undefined): string {
 export function listHostedModels(env: ModelEnv = readModelEnv()): HostedModel[] {
   const models: HostedModel[] = []
   if (present(env.ANTHROPIC_API_KEY)) {
+    const model = present(env.ANTHROPIC_MODEL) || DEFAULT_ANTHROPIC_MODEL
     models.push({
       id: 'anthropic',
-      label: 'Claude Sonnet 5.6',
+      label: anthropicLabel(model),
       detail: 'Anthropic',
-      model: present(env.ANTHROPIC_MODEL) || DEFAULT_ANTHROPIC_MODEL,
+      model,
     })
   }
   if (present(env.OPENAI_API_KEY)) {
@@ -65,12 +88,20 @@ export function publicModelStatus(env: ModelEnv = readModelEnv()): {
   }
 }
 
-export function normalizePrompt(value: unknown): string {
+export function normalizePrompt(value: unknown, mode: CompletionMode = 'plain'): string {
   if (typeof value !== 'string') throw new ModelRequestError(400, 'Prompt must be text.')
   const prompt = value.trim()
   if (!prompt) throw new ModelRequestError(400, 'Prompt is empty.')
-  if (prompt.length > MAX_PROMPT_CHARS) throw new ModelRequestError(400, 'Prompt is too long.')
+  const limit = mode === 'assistant' ? MAX_ASSISTANT_PROMPT_CHARS : MAX_PROMPT_CHARS
+  if (prompt.length > limit) throw new ModelRequestError(400, 'Prompt is too long.')
   return prompt
+}
+
+export function normalizeMode(value: unknown): CompletionMode {
+  if (value === undefined || value === null || value === 'plain') return 'plain'
+  if (value === 'assistant') return 'assistant'
+  if (value === 'breakdown') return 'breakdown'
+  throw new ModelRequestError(400, 'Unknown completion mode.')
 }
 
 export function resolveProvider(requested: unknown, env: ModelEnv = readModelEnv()): HostedModel {
@@ -100,11 +131,12 @@ export async function completeWithHostedModel(
   provider: HostedModel,
   env: ModelEnv = readModelEnv(),
   fetchImpl: typeof fetch = fetch,
+  mode: CompletionMode = 'plain',
 ): Promise<string> {
   if (provider.id === 'anthropic') {
-    return completeAnthropic(prompt, provider.model, present(env.ANTHROPIC_API_KEY), fetchImpl)
+    return completeAnthropic(prompt, provider.model, present(env.ANTHROPIC_API_KEY), fetchImpl, mode)
   }
-  return completeOpenAi(prompt, provider.model, present(env.OPENAI_API_KEY), fetchImpl)
+  return completeOpenAi(prompt, provider.model, present(env.OPENAI_API_KEY), fetchImpl, mode)
 }
 
 async function completeAnthropic(
@@ -112,29 +144,42 @@ async function completeAnthropic(
   model: string,
   apiKey: string,
   fetchImpl: typeof fetch,
+  mode: CompletionMode,
 ): Promise<string> {
   if (!apiKey) throw new ModelRequestError(503, 'No model key is configured.')
-  const response = await fetchImpl('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2026-10-21',
-    },
-    body: JSON.stringify({
+  const client = new Anthropic({ apiKey, fetch: fetchImpl, timeout: UPSTREAM_TIMEOUT_MS, maxRetries: 1 })
+  let message: Anthropic.Beta.BetaMessage
+  try {
+    message = await client.beta.messages.create({
       model,
-      max_tokens: MAX_OUTPUT_TOKENS,
+      max_tokens: ANTHROPIC_MAX_OUTPUT_TOKENS,
       system: SYSTEM_PROMPT,
-      output_config: { effort: 'low' },
+      // If a safety check declines the request, Anthropic retries it on its recommended model.
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config:
+        mode === 'assistant'
+          ? { effort: ASSISTANT_EFFORT, format: { type: 'json_schema', schema: ASSISTANT_SCHEMA } }
+          : mode === 'breakdown'
+            ? { effort: 'low', format: { type: 'json_schema', schema: BREAKDOWN_SCHEMA } }
+            : { effort: 'low' },
       messages: [{ role: 'user', content: prompt }],
-    }),
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  })
-  if (!response.ok) {
+    })
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) throw new ModelRequestError(502, 'The Anthropic key was rejected.')
+    if (error instanceof Anthropic.RateLimitError) throw new ModelRequestError(429, 'Anthropic is rate limiting requests. Try again shortly.')
     throw new ModelRequestError(502, 'The model request failed.')
   }
-  const payload: unknown = await response.json()
-  const text = anthropicText(payload)
+  if (message.stop_reason === 'refusal') throw new ModelRequestError(502, 'The model declined that request.')
+  if (message.stop_reason !== 'end_turn') {
+    // max_tokens, schema_enforcement_failed and other early stops leave output that must not be used.
+    throw new ModelRequestError(502, 'The model reply was incomplete.')
+  }
+  const text = message.content
+    .filter((block): block is Anthropic.Beta.BetaTextBlock => block.type === 'text')
+    .map((block) => block.text)
+    .join('\n')
+    .trim()
   if (!text) throw new ModelRequestError(502, 'The model returned an empty reply.')
   return text
 }
@@ -144,6 +189,7 @@ async function completeOpenAi(
   model: string,
   apiKey: string,
   fetchImpl: typeof fetch,
+  mode: CompletionMode,
 ): Promise<string> {
   if (!apiKey) throw new ModelRequestError(503, 'No model key is configured.')
   const response = await fetchImpl('https://api.openai.com/v1/chat/completions', {
@@ -156,6 +202,7 @@ async function completeOpenAi(
       model,
       max_completion_tokens: MAX_OUTPUT_TOKENS,
       reasoning_effort: 'low',
+      ...(mode !== 'plain' ? { response_format: { type: 'json_object' } } : {}),
       messages: [
         { role: 'developer', content: SYSTEM_PROMPT },
         { role: 'user', content: prompt },
@@ -170,17 +217,6 @@ async function completeOpenAi(
   const text = openAiText(payload)
   if (!text) throw new ModelRequestError(502, 'The model returned an empty reply.')
   return text
-}
-
-function anthropicText(payload: unknown): string {
-  if (!isRecord(payload) || !Array.isArray(payload.content)) return ''
-  return payload.content
-    .filter((block): block is { type: string; text: string } => {
-      return isRecord(block) && block.type === 'text' && typeof block.text === 'string'
-    })
-    .map((block) => block.text)
-    .join('\n')
-    .trim()
 }
 
 function openAiText(payload: unknown): string {

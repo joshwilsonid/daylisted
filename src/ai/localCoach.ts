@@ -110,7 +110,7 @@ export function coachUnstickLocal(task: string, context: CoachContext, blocks: T
     task: cleaned,
     starterTitle,
     starterMinutes: 10,
-    rationale: 'Starting beats planning. A 10-minute block is small enough to begin and specific enough to finish.',
+    rationale: 'Starting beats planning. A 10-minute activity is small enough to begin and specific enough to finish.',
     breakdown,
     startMinutes,
   }
@@ -119,7 +119,7 @@ export function coachUnstickLocal(task: string, context: CoachContext, blocks: T
 export function reflectionQuestionsLocal(summary: DaySummary): string[] {
   if (summary.plannedCount === 0 && summary.actualMinutes === 0) {
     return [
-      'What is one 10-minute block worth protecting tomorrow?',
+      'What is one 10-minute activity worth protecting tomorrow?',
       'What usually gets in the way before you start?',
       'When did you have the most usable energy today?',
     ]
@@ -136,7 +136,7 @@ export function reflectionQuestionsLocal(summary: DaySummary): string[] {
   if (summary.gapMinutes >= 30 || summary.openCount > 0) {
     return [
       'Where did the day drift furthest from the plan?',
-      'What kept a planned block from starting?',
+      'What kept a planned activity from starting?',
       'What is the smallest restart you can schedule tomorrow?',
     ]
   }
@@ -144,6 +144,6 @@ export function reflectionQuestionsLocal(summary: DaySummary): string[] {
   return [
     'Where did planned and actual time diverge most?',
     'What helped you start, or what kept you stuck?',
-    'What is one 10-minute block to protect tomorrow?',
+    'What is one 10-minute activity to protect tomorrow?',
   ]
 }

@@ -112,7 +112,7 @@ export function parseNaturalLanguage(text: string, context: ParseContext): Parse
 
   const title = cleanTitle(trimmed, [durationHit?.raw ?? '', clock?.raw ?? ''])
   if (!title) {
-    return { ok: false, error: 'I found a time, but not what the block is for. Add a short title.' }
+    return { ok: false, error: 'I found a time, but not what the activity is for. Add a short title.' }
   }
 
   const draft: ParsedBlockDraft = {

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { handleComplete, handleModelStatus } from './handlers.ts'
 
-const MAX_BODY_BYTES = 16_384
+const MAX_BODY_BYTES = 65_536
 
 export function daylistedApi(): Plugin {
   return {

@@ -1,6 +1,6 @@
 # Daylisted architecture
 
-Daylisted is a desktop-first calendar for planned vs actual time. Calendar data stays in `localStorage`. A local parser and coach work with no API key. When `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set on the server, the composer can use Claude Sonnet 5.6 or GPT-6.2 Sol, and falls back to the local coach if a model call fails.
+Daylisted is a desktop-first calendar for planned vs actual time. Calendar data stays in `localStorage`. A local parser and coach work with no API key. When `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` is set on the server, the composer can use Claude Opus 5.6 or GPT-6.2 Sol, and falls back to the local coach if a model call fails.
 
 ## Folder layout
 
@@ -26,9 +26,11 @@ Keep new features inside these boundaries. UI should call `useCalendar` or the A
 - `date`: `YYYY-MM-DD`
 - `track`: `planned` or `actual`
 - `startMinutes` / `durationMinutes`: minutes from midnight; duration is at least 10
-- `status`: `open`, `done`, or `skipped`
-- `plannedBlockId`: set on an actual block when it logs a planned one
-- `source`: `manual`, `parser`, `coach`, `sample`, or `log`
+- `status`: `open`, `in_progress`, `done`, or `skipped` (shown as Planned, In progress, Done, Cancelled)
+- `plannedBlockId`: set on an actual block that copies a planned one. Ticking a planned block no longer makes a copy; it only sets `status` to `done`. Older copies may still exist, and the Reflect metrics skip them so time is not counted twice.
+- `source`: `manual`, `parser`, `coach`, `sample`, `log`, or `assistant`
+
+The Reflect tab's dashboard (`src/ui/InsightsDashboard.tsx`) reads `rangeInsights` (`src/domain/insights.ts`): completion, time done, time still planned, cancellations, streak, done time per day, top activities and part of day, for the viewed day or the 7 or 30 days ending on it.
 
 `DayReflection` stores the saved answers plus the planned/actual snapshot for that date.
 
@@ -38,7 +40,11 @@ Time is stored as integer minutes so 10/15/30/60 snapping stays simple. The time
 
 ## AI layer
 
-The day view is a full-width calendar. The bottom of the screen is a chat composer: type a message, dictate with the mic, or start voice mode. `src/ai/agent.ts` classifies an utterance, then the bar calls `AiProvider`:
+The chat sits at the bottom of the left sidebar: type a message, dictate with the mic, or start voice mode.
+
+**With a hosted model selected**, every message goes to `AiProvider.assist` (`src/ai/assistant.ts`). It sends the model the instructions, today's date and time, the events from the day before to a week ahead (each with a short id such as `e3`), the last 12 chat messages and the new message. The model replies with `{reply, actions}`, where each action adds, updates or deletes an event. `parseAssistantReply` checks every field and drops anything it can't trust, such as an unknown id or an impossible time. `applyAssistantActions` (`src/domain/assistantActions.ts`) makes the changes and records what Undo needs; each reply that changed the calendar gets its own Undo, which reverses only that reply. If the request fails, nothing changes. With Anthropic, the reply is held to `server/assistantSchema.ts` with structured output.
+
+**With the local coach**, `src/ai/agent.ts` classifies an utterance, then the bar calls `AiProvider`:
 
 - `parseInput` — messy text → one planned or actual block
 - `coachUnstick` — a stuck task → a 10-minute starter and a short breakdown
@@ -48,11 +54,11 @@ The day view is a full-width calendar. The bottom of the screen is a chat compos
 
 When a server key is present, the browser calls `GET /api/model` and `POST /api/complete`. Those routes check the signed-in viewer, then call Anthropic or OpenAI. The key stays in the server environment. Prefer Anthropic when both keys are set; the composer can switch models, including back to the local coach.
 
-`LlmAiProvider` asks the model for JSON and falls back to the local engine if the response is unusable. Do not put API keys in browser code or in `VITE_` variables.
+For `parseInput`, `coachUnstick` and `reflectionQuestions`, `LlmAiProvider` asks the model for JSON and falls back to the local engine if the response is unusable. Anthropic calls go through `@anthropic-ai/sdk` with server-side refusal fallbacks (`fallbacks: "default"`). Keys can come from the shell or from a git-ignored `.env.local`, which `vite.config.ts` loads for the server only. Do not put API keys in browser code or in `VITE_` variables.
 
 Defaults, overridable with `ANTHROPIC_MODEL` and `OPENAI_MODEL`:
 
-- Anthropic: `claude-sonnet-5-6`
+- Anthropic: `claude-opus-5-6`
 - OpenAI: `gpt-6.2-sol`
 
 ## Persistence

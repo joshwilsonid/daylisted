@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { formatMinutes, formatRate } from '../domain/stats'
+import { formatLongDate } from '../domain/time'
 import type { CalendarController } from '../state/useCalendar'
+import { InsightsDashboard } from './InsightsDashboard'
 
 interface ReflectionPanelProps {
   calendar: CalendarController
@@ -24,22 +25,17 @@ export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
   }, [calendar.provider, calendar.reflection, calendar.summary])
 
   return (
-    <section className="min-h-0 flex-1 overflow-auto bg-paper p-6" data-testid="reflection-view">
-      <div className="mx-auto max-w-3xl">
-        <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">Daily reflection</div>
-        <h2 className="mt-1 text-2xl font-semibold tracking-tight">Planned vs actual</h2>
-        <p className="mt-2 text-sm text-muted">
-          Compare what you meant to do with what happened, then leave a short note for this date.
-        </p>
+    <section className="timeline-scroll min-h-0 flex-1 overflow-auto p-6" data-testid="reflection-view">
+      <div className="mx-auto max-w-5xl">
+        <h2 className="text-2xl font-semibold tracking-tight">Reflect</h2>
+        <p className="mt-1 text-sm text-muted">What you got done, and where your time went.</p>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-4">
-          <Stat label="Planned" value={formatMinutes(calendar.summary.plannedMinutes)} />
-          <Stat label="Actual" value={formatMinutes(calendar.summary.actualMinutes)} />
-          <Stat label="Completion" value={formatRate(calendar.summary.completionRate)} />
-          <Stat label="Gaps" value={formatMinutes(calendar.summary.gapMinutes)} />
+        <div className="mt-5">
+          <InsightsDashboard blocks={calendar.data.blocks} end={calendar.date} today={calendar.today} />
         </div>
 
-        <div className="mt-6 space-y-4">
+        <h3 className="mt-8 text-lg font-semibold tracking-tight">Notes on {formatLongDate(calendar.date)}</h3>
+        <div className="mt-3 space-y-4">
           {questions.map((question, index) => (
             <label key={question} className="block rounded-2xl border border-line bg-surface p-4">
               <div className="text-sm font-medium">{question}</div>
@@ -80,14 +76,5 @@ export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
         ) : null}
       </div>
     </section>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
-      <div className="text-xs uppercase tracking-[0.12em] text-muted">{label}</div>
-      <div className="mt-1 text-xl font-semibold">{value}</div>
-    </div>
   )
 }

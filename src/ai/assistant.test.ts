@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import { createBlock } from '../domain/blocks'
+import { buildAssistantPrompt, parseAssistantReply } from './assistant'
+
+const walk = createBlock({ date: '2026-12-22', track: 'planned', title: 'Walk', startMinutes: 930, durationMinutes: 30, exact: true })
+const old = createBlock({ date: '2026-11-01', track: 'planned', title: 'Old', startMinutes: 600, durationMinutes: 30, exact: true })
+const request = {
+  today: '2026-12-22',
+  viewing: '2026-12-22',
+  nowMinutes: 16 * 60,
+  blocks: [walk, old],
+  history: [{ role: 'user' as const, text: 'hi' }],
+  message: 'Move the walk to 5pm',
+}
+
+describe('buildAssistantPrompt', () => {
+  it('lists nearby events with short ids and leaves out distant ones', () => {
+    const { prompt, refs } = buildAssistantPrompt(request)
+    expect(prompt).toContain('e1 | 15:30-16:00 (30 min) | planned | Walk | planned')
+    expect(prompt).not.toContain('Old')
+    expect(prompt).toContain('Today: Tuesday 2026-12-22')
+    expect(prompt).toContain('User: hi')
+    expect(refs.get('e1')).toBe(walk.id)
+  })
+})
+
+describe('parseAssistantReply', () => {
+  const { refs } = buildAssistantPrompt(request)
+  const empty = { id: null, track: null, date: null, title: null, startTime: null, durationMinutes: null, status: null, notes: null }
+
+  it('turns model fields into checked changes', () => {
+    const result = parseAssistantReply(
+      JSON.stringify({
+        reply: 'Moved your walk to 5:00 PM and cancelled nothing.',
+        actions: [
+          { ...empty, type: 'update', id: 'e1', startTime: '17:00', status: 'cancelled' },
+          { ...empty, type: 'add', track: 'planned', date: '2026-12-23', title: 'Yoga', startTime: '10:00', durationMinutes: 60, status: 'planned' },
+        ],
+      }),
+      refs,
+      '2026-12-22',
+    )
+    expect(result.actions).toEqual([
+      { kind: 'update', id: walk.id, patch: { startMinutes: 1020, status: 'skipped' } },
+      { kind: 'add', block: { track: 'planned', date: '2026-12-23', title: 'Yoga', startMinutes: 600, durationMinutes: 60, status: 'open' } },
+    ])
+    expect(result.rejected).toBe(0)
+  })
+
+  it('rejects unknown ids, bad times and bad dates', () => {
+    const result = parseAssistantReply(
+      JSON.stringify({
+        reply: 'ok',
+        actions: [
+          { ...empty, type: 'delete', id: 'e99' },
+          { ...empty, type: 'add', title: 'Late', startTime: '25:00' },
+          { ...empty, type: 'update', id: 'e1', date: '2026-02-30' },
+        ],
+      }),
+      refs,
+      '2026-12-22',
+    )
+    expect(result.actions).toEqual([])
+    expect(result.rejected).toBe(3)
+  })
+})

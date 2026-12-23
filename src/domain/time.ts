@@ -78,6 +78,22 @@ export function formatClockRange(startMinutes: number, durationMinutes: number):
   return `${formatClock(startMinutes)} – ${formatClock(startMinutes + durationMinutes)}`
 }
 
+/** "7:45am", "9am": the compact time used on calendar chips. */
+export function shortClock(totalMinutes: number): string {
+  const minutes = ((Math.round(totalMinutes) % 1440) + 1440) % 1440
+  const hours24 = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12
+  return `${hours12}${rest ? `:${String(rest).padStart(2, '0')}` : ''}${hours24 >= 12 ? 'pm' : 'am'}`
+}
+
+export function shortRange(start: number, duration: number): string {
+  const end = start + duration
+  const sameHalf = (start < 720) === (end < 720)
+  const from = shortClock(start)
+  return `${sameHalf ? from.replace(/am|pm/, '') : from} – ${shortClock(end)}`
+}
+
 export function formatHourLabel(hour: number): string {
   const suffix = hour >= 12 ? 'PM' : 'AM'
   const hours12 = hour % 12 === 0 ? 12 : hour % 12

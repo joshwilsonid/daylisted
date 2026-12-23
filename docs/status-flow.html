@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daylisted status colours</title>
+<meta name="claude:search" content="A guide to what to do in a calendar app in the moment, logging the past or planning the future, and a flowchart of how it colours its activities by status: green for planned, amber for in progress, red for done and grey for cancelled. A decision tree answers which colour an activity shows, and a lifecycle diagram shows how an activity moves between the four statuses. Also called a status legend or state diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131314);--card:light-dark(#f4f5f6,#1e1f20);--ink:light-dark(#16181b,#e3e3e3);--muted:light-dark(#5f6368,#9aa0a6);--line:light-dark(#dadce0,#3c4043);
+--green:#1e8e3e;--amber:#f9ab00;--red:#d93025;--grey:#80868b}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1100px;margin:0 auto;padding:32px 20px 56px}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;margin:0 0 10px;font-weight:700;letter-spacing:-.02em}
+h2{font-size:22px;margin:44px 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lead{color:var(--muted);font-size:17px}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:24px 0 8px}
+.key{border-radius:12px;padding:14px 16px;color:#fff}
+.key b{display:block;font-size:18px}
+.key span{font-size:14px;opacity:.92}
+.key.green{background:var(--green)}.key.amber{background:var(--amber);color:#1f1f1f}.key.red{background:var(--red)}
+.key.grey{background:transparent;color:var(--muted);border:1.5px dashed var(--grey)}
+.key.grey b{text-decoration:line-through}
+figure{margin:16px 0 0;background:var(--card);border-radius:16px;padding:20px}
+svg{display:block;width:100%;height:auto;color:var(--ink);font-family:Inter,system-ui,sans-serif}
+figcaption{color:var(--muted);font-size:14px;margin-top:12px}
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--muted)}
+.dot{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;vertical-align:-1px}
+.moves{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:14px}
+.move{background:var(--card);border-radius:14px;padding:16px 16px 14px;position:relative;overflow:hidden}
+.move i{position:absolute;inset:0 0 auto 0;height:6px}
+.move i.dash{background:repeating-linear-gradient(90deg,var(--grey) 0 8px,transparent 8px 14px)}
+.move h3{margin:6px 0 2px;font-size:17px;line-height:1.25}
+.move .when{color:var(--muted);font-size:14px;margin:0 0 10px}
+.move ol{margin:0 0 12px;padding-left:20px;font-size:15px}
+.move li{margin-bottom:6px}
+.move .turns{font-size:14px;margin:0;padding-top:10px;border-top:1px solid var(--line)}
+.hero{padding:24px 20px}
+@media(max-width:900px){.moves{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.moves{grid-template-columns:minmax(0,1fr)}}
+.note{font-size:13px;color:var(--muted);margin-top:18px}
+@media(max-width:700px){.keys{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--muted)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<main>
+<h1>Before now, log it. After now, plan it.</h1>
+<p class="lead">Green means go: not done yet. Amber means now. Red means stop: it’s done. Daylisted works out most of it from the clock; here’s what to do in the moment.</p>
+
+<figure class="hero">
+<svg viewBox="0 0 900 222" role="img" aria-label="A day as a timeline with now in the middle. Anything before now that you add is logged as done, red. Anything after now that you add is planned, green. An activity the clock is inside shows amber.">
+  <defs><marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+  <rect x="20" y="96" width="410" height="40" rx="8" fill="#d93025" opacity=".18"/>
+  <rect x="470" y="96" width="410" height="40" rx="8" fill="#1e8e3e" opacity=".18"/>
+  <line x1="450" y1="70" x2="450" y2="160" stroke="#f0533f" stroke-width="2"/>
+  <rect x="70" y="102" width="130" height="28" rx="6" fill="#d93025"/>
+  <rect x="230" y="102" width="110" height="28" rx="6" fill="#d93025"/>
+  <rect x="380" y="102" width="140" height="28" rx="6" fill="#f9ab00"/>
+  <rect x="560" y="102" width="120" height="28" rx="6" fill="#1e8e3e"/>
+  <rect x="720" y="102" width="130" height="28" rx="6" fill="#1e8e3e"/>
+  <g font-size="13" font-weight="600" text-anchor="middle">
+    <text x="135" y="121" fill="#fff">✓ Gym</text>
+    <text x="285" y="121" fill="#fff">✓ Coffee</text>
+    <text x="450" y="121" fill="#1f1f1f">Report · now</text>
+    <text x="620" y="121" fill="#fff">Walk</text>
+    <text x="785" y="121" fill="#fff">Dinner</text>
+  </g>
+  <circle cx="450" cy="70" r="5" fill="#f0533f"/>
+  <text x="450" y="58" font-size="13" font-weight="700" text-anchor="middle" fill="currentColor">now</text>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="420" y1="32" x2="40" y2="32" marker-end="url(#h)"/>
+    <line x1="480" y1="32" x2="860" y2="32" marker-end="url(#h)"/>
+  </g>
+  <g font-size="14" fill="currentColor">
+    <text x="40" y="22" font-weight="600">Past: log what you did</text>
+    <text x="860" y="22" font-weight="600" text-anchor="end">Future: plan what you’ll do</text>
+    <text x="20" y="178" font-weight="600">Goes in red</text>
+    <text x="20" y="198" opacity=".75">Done, no ticking needed</text>
+    <text x="450" y="190" font-weight="600" text-anchor="middle">Amber by itself</text>
+    <text x="450" y="210" opacity=".75" text-anchor="middle">while the clock is inside it</text>
+    <text x="880" y="178" font-weight="600" text-anchor="end">Goes in green</text>
+    <text x="880" y="198" opacity=".75" text-anchor="end">Planned, not done yet</text>
+  </g>
+</svg>
+</figure>
+
+<h2>What do you want to do?</h2>
+<p><b>Only one activity happens at a time.</b> Add something on top of another and the app splits the one underneath around it. In the past the break just takes its minutes; now or later, the rest carries on after the break and later plans move along to make room. Everything works in 5-minute steps.</p>
+<p><b>Every activity lives in the Plan.</b> Whatever you add, on the calendar, in Unscheduled, in the Plan or through the assistant, appears in the Plan in its tier. With no time it shows in <b>Unscheduled</b>; with a time it is on the calendar and in <b>Scheduled</b>. Drag it between them to change which. Delete it anywhere and it goes everywhere; an activity planned in the Plan just goes back to Unscheduled when taken off the calendar.</p>
+<p><b>The Plan tab breaks big activities down.</b> Level 1 is the big activity, level 2 its steps, level 3 the smallest steps. Add steps yourself or press <b>Use AI</b>. Drag rows to nest or reorder them, drag any row onto the calendar to schedule its steps in order, or onto Unscheduled. The same colours apply: tick every step and the one above turns red; part done is amber.</p>
+<p>The list on the left has two tabs. <b>Unscheduled</b>: everything with no time yet, sorted by priority from 1 (do first) to 10 (whenever); missed activities sit at the top. <b>Scheduled</b>: everything on the calendar that isn’t done yet, soonest first.</p>
+<div class="moves">
+  <section class="move">
+    <i style="background:var(--red)"></i>
+    <h3>Log something you did</h3>
+    <p class="when">It already happened</p>
+    <ol>
+      <li><b>Say it</b> in the chat: “coffee with Sam at 3”.</li>
+      <li>Or <b>click the time</b> it happened, before now.</li>
+      <li>Already on the calendar as a plan? <b>Tick it ✓</b>.</li>
+    </ol>
+    <p class="turns">Turns <b>red</b>. Nothing else to do.</p>
+  </section>
+  <section class="move">
+    <i style="background:var(--green)"></i>
+    <h3>Plan something</h3>
+    <p class="when">It hasn’t happened yet</p>
+    <ol>
+      <li><b>Say it</b>: “gym tomorrow at 7”.</li>
+      <li>Or <b>click a time after now</b>, or drag something from Unscheduled.</li>
+    </ol>
+    <p class="turns">Goes in <b>green</b>, then turns amber by itself when its time comes.</p>
+  </section>
+  <section class="move">
+    <i style="background:var(--amber)"></i>
+    <h3>Something is happening now</h3>
+    <p class="when">The clock is inside it</p>
+    <ol>
+      <li><b>Nothing to do</b>: it’s already amber.</li>
+      <li>Finished, even early? <b>Tick it ✓</b>. It’s cut off at the current time, and the top-priority item in <b>Unscheduled</b> starts straight away.</li>
+      <li>Quick break for something else? <b>Just add it</b>, or tell the assistant. The activity splits around it and carries on afterwards.</li>
+      <li>Need to stop and carry on much later? <b>Drag it later</b>.</li>
+    </ol>
+    <p class="turns">Ticked: <b>red</b>, and the top of Unscheduled fills the time. Dragged later: the time you spent stays red, the rest goes green at the new time.</p>
+  </section>
+  <section class="move">
+    <i class="dash"></i>
+    <h3>You missed something</h3>
+    <p class="when">Its time passed and it wasn’t ticked</p>
+    <ol>
+      <li>It stays <b>green</b> on the calendar and joins the top of <b>Unscheduled</b> on the left, so it’s next in line.</li>
+      <li>Did it after all? <b>Done</b>. Still want to? <b>Reschedule</b>. Not doing it? <b>×</b>.</li>
+    </ol>
+    <p class="turns"><b>Red</b>, <b>green</b> at a new time, or <b>grey</b> when cancelled.</p>
+  </section>
+</div>
+
+<div class="keys">
+  <div class="key green"><b>Planned</b><span>Go: not done yet</span></div>
+  <div class="key amber"><b>In progress</b><span>Now: happening</span></div>
+  <div class="key red"><b>Done</b><span>Stop: ticked or logged</span></div>
+  <div class="key grey"><b>Cancelled</b><span>Not doing it</span></div>
+</div>
+
+<h2>Which colour is this activity?</h2>
+<p>Ask these in order. The first “yes” decides the colour.</p>
+<figure>
+<svg viewBox="0 0 900 560" role="img" aria-label="Decision tree: if an activity is cancelled it is grey; else if ticked off it is red; else if set in progress or the current time is inside it, it is amber; otherwise it is green, and if its end time has passed it is also listed as missed under Unscheduled.">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+  </defs>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <rect x="70" y="16" width="220" height="44" rx="22"/>
+    <polygon points="180,96 290,138 180,180 70,138"/>
+    <polygon points="180,216 290,258 180,300 70,258"/>
+    <polygon points="180,336 300,384 180,432 60,384"/>
+    <line x1="180" y1="60" x2="180" y2="94" marker-end="url(#a)"/>
+    <line x1="180" y1="180" x2="180" y2="214" marker-end="url(#a)"/>
+    <line x1="180" y1="300" x2="180" y2="334" marker-end="url(#a)"/>
+    <line x1="290" y1="138" x2="418" y2="138" marker-end="url(#a)"/>
+    <line x1="290" y1="258" x2="418" y2="258" marker-end="url(#a)"/>
+    <line x1="300" y1="384" x2="418" y2="384" marker-end="url(#a)"/>
+    <polyline points="180,432 180,500 418,500" marker-end="url(#a)"/>
+  </g>
+  <g font-size="13" fill="currentColor" text-anchor="middle">
+    <text x="180" y="43" font-weight="600">An activity on the calendar</text>
+    <text x="180" y="143">Cancelled?</text>
+    <text x="180" y="263">Ticked off?</text>
+    <text x="180" y="380">Set to in progress, or</text>
+    <text x="180" y="396">is now inside its time?</text>
+    <text x="350" y="130">yes</text><text x="350" y="250">yes</text><text x="360" y="376">yes</text>
+    <text x="196" y="202" text-anchor="start">no</text><text x="196" y="322" text-anchor="start">no</text><text x="196" y="468" text-anchor="start">no</text>
+  </g>
+  <rect x="420" y="108" width="460" height="60" rx="10" fill="none" stroke="#80868b" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="440" y="134" font-size="15" font-weight="600" fill="currentColor" text-decoration="line-through">Cancelled · grey</text>
+  <text x="440" y="155" font-size="13" fill="currentColor" opacity=".7">Faint, dashed, struck through. Not counted against you.</text>
+  <rect x="420" y="228" width="460" height="60" rx="10" fill="#d93025"/>
+  <text x="440" y="254" font-size="15" font-weight="600" fill="#fff">Done · red</text>
+  <text x="440" y="275" font-size="13" fill="#fff">White tick. Counts towards completion and time done.</text>
+  <rect x="420" y="354" width="460" height="60" rx="10" fill="#f9ab00"/>
+  <text x="440" y="380" font-size="15" font-weight="600" fill="#1f1f1f">In progress · amber</text>
+  <text x="440" y="401" font-size="13" fill="#1f1f1f">Marked “now” while the clock is inside it.</text>
+  <rect x="420" y="470" width="460" height="74" rx="10" fill="#1e8e3e"/>
+  <text x="440" y="496" font-size="15" font-weight="600" fill="#fff">Planned · green</text>
+  <text x="440" y="516" font-size="13" fill="#fff">Not done yet. Once its end time passes, it is also listed</text>
+  <text x="440" y="534" font-size="13" fill="#fff">in Unscheduled as Missed.</text>
+</svg>
+<figcaption>The questions run top to bottom. Cancelled wins over everything, then Done, then In progress; anything left is green.</figcaption>
+</figure>
+
+<h2>How an activity moves between them</h2>
+<figure>
+<svg viewBox="0 0 900 430" role="img" aria-label="Lifecycle: an activity added before now goes straight to done, red. One added after now starts green. When the clock reaches its start it shows amber. If its end passes without a tick it turns green again and is listed as missed. Ticking it from green, amber or missed turns it red; unticking sends it back to green. Rescheduling a missed activity moves it to a new time, green again. Cancelling turns it grey.">
+  <defs>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+  </defs>
+  <rect x="20" y="150" width="130" height="56" rx="28" fill="none" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="200" y="150" width="140" height="56" rx="10" fill="#1e8e3e"/>
+  <rect x="470" y="150" width="140" height="56" rx="10" fill="#f9ab00"/>
+  <rect x="720" y="150" width="160" height="56" rx="10" fill="#1e8e3e"/>
+  <rect x="470" y="320" width="140" height="56" rx="10" fill="#d93025"/>
+  <rect x="725" y="320" width="150" height="56" rx="10" fill="none" stroke="#80868b" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <g font-size="14" font-weight="600" text-anchor="middle">
+    <text x="85" y="183" fill="currentColor">Activity added</text>
+    <text x="270" y="183" fill="#fff">Planned</text>
+    <text x="540" y="183" fill="#1f1f1f">In progress</text>
+    <text x="800" y="176" fill="#fff">Missed</text>
+    <text x="540" y="353" fill="#fff">Done</text>
+    <text x="800" y="353" fill="currentColor" text-decoration="line-through">Cancelled</text>
+  </g>
+  <text x="800" y="195" font-size="12" text-anchor="middle" fill="#fff">green, in Unscheduled</text>
+  <g fill="none" stroke="currentColor" stroke-width="1.5">
+    <line x1="150" y1="178" x2="198" y2="178" marker-end="url(#b)"/>
+    <polyline points="85,206 85,410 540,410 540,378" marker-end="url(#b)"/>
+    <line x1="340" y1="178" x2="468" y2="178" marker-end="url(#b)"/>
+    <line x1="610" y1="178" x2="718" y2="178" marker-end="url(#b)"/>
+    <path d="M800 150 C800 60 270 60 270 148" marker-end="url(#b)"/>
+    <path d="M270 206 C270 290 400 340 468 344" marker-end="url(#b)"/>
+    <line x1="540" y1="206" x2="540" y2="318" marker-end="url(#b)"/>
+    <path d="M775 206 C755 290 650 330 612 344" marker-end="url(#b)"/>
+    <line x1="800" y1="206" x2="800" y2="318" marker-end="url(#b)"/>
+    <path d="M470 362 C330 380 230 320 240 208" stroke-dasharray="4 4" marker-end="url(#b)"/>
+    <path d="M490 206 C470 246 370 246 330 208" marker-end="url(#b)"/>
+  </g>
+  <g font-size="12" fill="currentColor" text-anchor="middle">
+    <text x="405" y="168">clock reaches</text><text x="405" y="200">its start</text>
+    <text x="665" y="168">end passes,</text><text x="665" y="200">not ticked</text>
+    <text x="535" y="74">Reschedule or drag to a new time</text>
+    <text x="330" y="274">tick ✓</text>
+    <text x="555" y="266" text-anchor="start">tick ✓ †</text>
+    <text x="718" y="272">Done ✓</text>
+    <text x="815" y="266" text-anchor="start">×</text>
+    <text x="290" y="384">untick</text>
+    <text x="175" y="168">after</text><text x="175" y="200">now</text>
+    <text x="100" y="300" text-anchor="start">before now:</text><text x="100" y="316" text-anchor="start">logged</text>
+    <text x="410" y="258">moved later *</text>
+  </g>
+</svg>
+<figcaption>† Ticking an activity that is happening now cuts it off at the current time, and the top-priority item in Unscheduled starts straight away. * Moving an activity later while it’s in progress sends it back to Planned at the new time, and the time you’d already spent on it stays where it was as a separate red Done activity. Nothing to fill in: the clock says how long you spent. You can also pick any of the four statuses in the activity’s edit panel, and Claude can set them for you. Anything you add before now goes straight in as Done.</figcaption>
+</figure>
+
+<h2>The rules in one table</h2>
+<table class="stack">
+  <thead><tr><th>Status</th><th>Colour</th><th>You get there by</th><th>It leaves when</th></tr></thead>
+  <tbody>
+    <tr><td>Planned</td><td><span class="dot" style="background:var(--green)"></span>Green</td><td>Adding something after now, unticking, moving an unfinished activity later, or rescheduling a missed one</td><td>The clock reaches it, you tick it, or you cancel it</td></tr>
+    <tr><td>In progress</td><td><span class="dot" style="background:var(--amber)"></span>Amber</td><td>The clock entering its time, or choosing In progress</td><td>You tick it (it’s cut off at now and the top-priority Unscheduled item starts next), you move it later (the time spent so far stays behind as red), or its end passes (it goes green and is listed as missed)</td></tr>
+    <tr><td>Done</td><td><span class="dot" style="background:var(--red)"></span>Red</td><td>Ticking it, Done in Unscheduled, or adding something before now (logging what you did)</td><td>You untick it</td></tr>
+    <tr><td>Cancelled</td><td><span class="dot" style="border:1.5px dashed var(--grey)"></span>Grey</td><td>Choosing Cancelled, or × on a missed activity</td><td>You choose another status in the edit panel</td></tr>
+  </tbody>
+</table>
+<p class="note">Amber from the clock is how the activity looks, not a saved change: an activity you never touched is still saved as Planned, and goes back to green when its time ends.</p>
+</main>
+</body>
+</html>
