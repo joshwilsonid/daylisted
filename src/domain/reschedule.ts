@@ -131,7 +131,11 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date()): { blocks:
     // In 5-minute steps, until it runs past now.
     const end = block.startMinutes + block.durationMinutes
     const newEnd = Math.min(24 * 60, end + Math.ceil((minute + 1 - end) / MIN_DURATION) * MIN_DURATION)
-    const longer = touchBlock(block, { durationMinutes: newEnd - block.startMinutes }, now)
+    const longer = touchBlock(
+      block,
+      { durationMinutes: newEnd - block.startMinutes, overrunMinutes: (block.overrunMinutes ?? 0) + newEnd - end },
+      now,
+    )
     extended.push(longer)
     next = next.map((item) => (item.id === block.id ? longer : item))
     // Whatever was due to start in the extra minutes starts when it ends instead; anything

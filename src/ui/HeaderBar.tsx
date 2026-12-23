@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { parseISODate } from '../domain/time'
+import { toICS } from '../domain/ics'
+import { addDaysISO, parseISODate, weekStart } from '../domain/time'
+import { parseBackup } from '../storage/localStorageAdapter'
 import type { ZoomLevel } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 
@@ -10,6 +12,9 @@ interface HeaderBarProps {
   mode: AppMode
   onModeChange: (mode: AppMode) => void
   onToggleSidebar: () => void
+  onHelp: () => void
+  week: boolean
+  onWeekChange: (week: boolean) => void
 }
 
 const MODES: { id: AppMode; label: string }[] = [
@@ -18,11 +23,30 @@ const MODES: { id: AppMode; label: string }[] = [
   { id: 'plan', label: 'Plan' },
 ]
 
+/** 21 – 27 December 2026, Monday to Sunday. */
+function formatWeek(iso: string): string {
+  const monday = weekStart(iso)
+  const first = parseISODate(monday)
+  const last = parseISODate(addDaysISO(monday, 6))
+  const end = last.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
+  const start = first.toLocaleDateString(
+    undefined,
+    first.getFullYear() !== last.getFullYear()
+      ? { day: 'numeric', month: 'long', year: 'numeric' }
+      : first.getMonth() === last.getMonth()
+        ? { day: 'numeric' }
+        : { day: 'numeric', month: 'long' },
+  )
+  return `${start} – ${end}`
+}
+
 function formatHeading(iso: string): string {
   return parseISODate(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
-export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar }: HeaderBarProps) {
+export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHelp, week, onWeekChange }: HeaderBarProps) {
+  const weekly = week && mode === 'day'
+  const step = (days: number) => calendar.setDate(addDaysISO(calendar.date, weekly ? days * 7 : days))
   return (
     <header className="relative flex items-center gap-2 bg-paper px-3 py-2.5">
       <button
@@ -35,30 +59,53 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar }: Hea
         <MenuIcon />
       </button>
 
-      <div className="mr-6 flex items-center gap-2.5">
+      <div className="mr-6 hidden items-center gap-2.5 lg:flex">
         <span className="text-[22px] tracking-tight text-ink">Daylisted</span>
       </div>
 
       <button
         type="button"
-        className="rounded-full border border-[#5f6368] px-5 py-2 text-sm font-medium text-ink hover:bg-raised"
+        className="hidden rounded-full border border-[#5f6368] px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
         onClick={calendar.goToday}
       >
         Today
       </button>
       <div className="flex items-center">
-        <IconButton label="Previous day" onClick={calendar.goPrev}>
+        <IconButton label={weekly ? 'Previous week' : 'Previous day'} onClick={() => step(-1)}>
           <ChevronIcon direction="left" />
         </IconButton>
-        <IconButton label="Next day" onClick={calendar.goNext}>
+        <IconButton label={weekly ? 'Next week' : 'Next day'} onClick={() => step(1)}>
           <ChevronIcon direction="right" />
         </IconButton>
       </div>
       <h1 className="ml-2 truncate text-[22px] font-normal text-ink" data-testid="header-date">
-        {formatHeading(calendar.date)}
+        {weekly ? formatWeek(calendar.date) : formatHeading(calendar.date)}
       </h1>
+      {mode === 'day' ? (
+        <div className="ml-2 hidden rounded-full border border-[#5f6368] p-0.5 text-sm sm:flex" role="tablist" aria-label="Calendar view">
+          {(
+            [
+              [false, 'Day'],
+              [true, 'Week'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              role="tab"
+              aria-selected={week === value}
+              className={`rounded-full px-3 py-1 ${week === value ? 'bg-raised font-medium text-ink' : 'text-muted hover:text-ink'}`}
+              onClick={() => onWeekChange(value)}
+              title={`${label} view (W)`}
+              data-testid={`view-${label.toLowerCase()}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {/* The time sits on its own, centred across the page. */}
-      <div className="pointer-events-none absolute inset-x-0 flex justify-center">
+      <div className="pointer-events-none absolute inset-x-0 hidden justify-center lg:flex">
         <Clock />
       </div>
 
@@ -70,7 +117,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar }: Hea
               type="button"
               role="tab"
               aria-selected={mode === item.id}
-              className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium ${
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-sm font-medium sm:px-4 ${
                 mode === item.id ? 'bg-accent text-accent-ink' : 'text-ink hover:bg-raised'
               }`}
               onClick={() => onModeChange(item.id)}
@@ -81,6 +128,11 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar }: Hea
           ))}
         </div>
 
+        <IconButton label="Keyboard shortcuts and tips (?)" onClick={onHelp}>
+          <span className="text-lg font-medium" aria-hidden>
+            ?
+          </span>
+        </IconButton>
         <SettingsMenu calendar={calendar} />
       </div>
     </header>
@@ -90,6 +142,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar }: Hea
 function SettingsMenu({ calendar }: { calendar: CalendarController }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
   const zoom = calendar.data.settings.zoom
 
   useEffect(() => {
@@ -107,7 +160,7 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
         <GearIcon />
       </IconButton>
       {open ? (
-        <div className="absolute top-12 right-0 z-40 w-64 rounded-2xl border border-line bg-raised p-3 text-sm shadow-2xl">
+        <div className="absolute top-12 right-0 z-[90] w-64 rounded-2xl border border-line bg-raised p-3 text-sm shadow-2xl">
           <div className="flex items-center justify-between py-1.5">
             <span>Zoom</span>
             <div className="flex items-center gap-1">
@@ -132,7 +185,76 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
               </button>
             </div>
           </div>
+          <label className="flex items-center justify-between py-1.5">
+            <span>Reminders</span>
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[var(--color-accent)]"
+              checked={Boolean(calendar.data.settings.reminders)}
+              onChange={async (event) => {
+                const on = event.target.checked
+                if (on && 'Notification' in window && Notification.permission !== 'granted') {
+                  const answer = await Notification.requestPermission()
+                  if (answer !== 'granted') {
+                    calendar.setReminders(false)
+                    return
+                  }
+                }
+                calendar.setReminders(on)
+              }}
+              data-testid="reminders"
+            />
+          </label>
+          <div className="mt-2 space-y-0.5 border-t border-line pt-2">
+            <MenuButton
+              onClick={() => download(`daylisted-backup-${calendar.today}.json`, JSON.stringify(calendar.data, null, 1), 'application/json')}
+              testId="backup"
+            >
+              Back up (download a file)
+            </MenuButton>
+            <MenuButton onClick={() => fileRef.current?.click()} testId="restore">
+              Restore from a backup…
+            </MenuButton>
+            <MenuButton
+              onClick={() => download(`daylisted-${calendar.today}.ics`, toICS(calendar.data.blocks, addDaysISO(calendar.today, -30)), 'text/calendar')}
+              testId="export-ics"
+            >
+              Export to Google / Apple Calendar (.ics)
+            </MenuButton>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              data-testid="restore-file"
+              onChange={async (event) => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (!file) return
+                const backup = parseBackup(await file.text())
+                if (!backup) {
+                  window.alert('That file isn’t a Daylisted backup.')
+                  return
+                }
+                if (window.confirm(`Replace everything with this backup (${backup.blocks.length} activities)? ⌘Z undoes it.`)) {
+                  calendar.importData(backup)
+                  setOpen(false)
+                }
+              }}
+            />
+          </div>
           <div className="mt-2 border-t border-line pt-2">
+            <MenuButton
+              onClick={() => {
+                if (window.confirm('Clear the calendar, Plan, tasks and reflections? Settings stay. ⌘Z undoes it.')) {
+                  calendar.startFresh()
+                  setOpen(false)
+                }
+              }}
+              testId="start-fresh"
+            >
+              Start fresh…
+            </MenuButton>
             {calendar.hasSample ? (
               <button
                 type="button"
@@ -156,6 +278,23 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
       ) : null}
     </div>
   )
+}
+
+function MenuButton({ onClick, testId, children }: { onClick: () => void; testId: string; children: ReactNode }) {
+  return (
+    <button type="button" className="w-full rounded-lg px-2 py-1.5 text-left hover:bg-surface" onClick={onClick} data-testid={testId}>
+      {children}
+    </button>
+  )
+}
+
+function download(name: string, contents: string, type: string) {
+  const url = URL.createObjectURL(new Blob([contents], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {

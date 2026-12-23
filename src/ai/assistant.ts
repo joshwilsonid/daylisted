@@ -1,6 +1,9 @@
 import type { AssistantAction, BlockPatch } from '../domain/assistantActions'
 import { addDaysISO, formatClock, parseISODate, todayISO } from '../domain/time'
-import { DAY_MINUTES, MIN_DURATION, type BlockStatus, type TimeBlock, type Track } from '../domain/types'
+import { levelOf, planStatus } from '../domain/plan'
+import { clampPriority } from '../domain/priority'
+import { DAY_MINUTES, MIN_DURATION, type BlockStatus, type PlanItem, type TimeBlock, type Track } from '../domain/types'
+import { planPriority } from '../domain/universal'
 
 export interface AssistantTurn {
   role: 'user' | 'assistant'
@@ -14,6 +17,8 @@ export interface AssistantRequest {
   viewing: string
   nowMinutes: number
   blocks: TimeBlock[]
+  /** Goals, milestones and steps; the calendar's steps come from here. */
+  plan?: PlanItem[]
   /** Earlier messages in this chat, oldest first, not including the new one. */
   history: AssistantTurn[]
   message: string
@@ -21,7 +26,7 @@ export interface AssistantRequest {
 
 export interface AssistantPrompt {
   prompt: string
-  /** Short ids shown to the model (e1, e2…) mapped to real block ids. */
+  /** Short ids shown to the model (e1, e2… for activities, p1, p2… for Plan items) mapped to real ids. */
   refs: Map<string, string>
 }
 
@@ -33,6 +38,8 @@ export interface AssistantResult {
 }
 
 const HISTORY_TURNS = 12
+/** At most this many Plan lines go in the prompt; done items are left out first. */
+const PLAN_LINES = 250
 const DAYS_BEFORE = 1
 const DAYS_AFTER = 7
 
@@ -77,19 +84,34 @@ How to act:
 - Never worry about overlaps: the app keeps one activity at a time by splitting or moving later plans itself.
 - If the user is stuck or procrastinating on something, add a 10-minute planned starter step at the next free time today and encourage them in one sentence.
 - For a question about the calendar, answer from the events listed and make no changes.
+
+The Plan:
+- The user's goals (level 1) break into milestones (level 2) and steps (level 3). They are listed below with ids p1, p2, ... Goals have a priority from 1 (do first) to 10 (whenever).
+- Only steps go on the calendar. Each Plan line says whether it is done, on the calendar (and when), or waiting.
+- "Schedule", "put X on", "do X at 3" for something in the Plan: use "schedule" with its p id (a goal or milestone puts all its waiting steps on, one after another). Give date and startTime when the user says when; leave startTime null for the next free time. Never "add" a new activity for something that is already in the Plan.
+- "Take X off the calendar", "unschedule X", "not today" for a Plan item: "unschedule" with its p id; it goes back to waiting.
+- "Add X to my plan / goals", "X is a step of Y": "plan_add" with title, parent (the p id of the goal or milestone it belongs under, or null for a new goal), durationMinutes for a step and priority for a new goal.
+- "Tick off X" for a Plan item not on the calendar: "plan_done" with its p id and status done (status planned to untick it).
+- "Plan my day", "fill my afternoon": "plan_day" with date. The app fills free time with waiting steps by priority.
+- "Change the priority of X": "plan_update" with its p id and priority. "Rename X" in the Plan: "plan_update" with title.
 - Ask one short question and make no changes only when you truly cannot tell what to do, such as two different events matching where the choice matters.
 
 Fields:
 - date: YYYY-MM-DD. startTime: 24-hour HH:MM. durationMinutes: whole minutes, at least ${MIN_DURATION}.
 - For "add", fill in track, date, title, startTime, durationMinutes and status. id is null.
 - For "delete", fill in only id.
+- For "schedule", fill in id (a p id) and date; startTime if given.
+- For "unschedule" and "plan_done", fill in id (a p id); plan_done also takes status.
+- For "plan_add", fill in title and parent (a p id or null); durationMinutes for a step, priority for a goal.
+- For "plan_update", fill in id (a p id) and the fields that change: title, priority, durationMinutes.
+- For "plan_day", fill in date.
 
 Reply:
 - One or two short, friendly sentences saying exactly what you changed, or answering the question.
 - Use 12-hour times such as 5:00 PM. Name the day when it is not the day being viewed. Never mention ids, tracks or JSON.
 
 Respond with JSON only, in this shape:
-{"reply": string, "actions": [{"type": "add"|"update"|"delete", "id": string|null, "track": "planned"|"actual"|null, "date": string|null, "title": string|null, "startTime": string|null, "durationMinutes": number|null, "status": "planned"|"done"|"cancelled"|null, "notes": string|null}]}`
+{"reply": string, "actions": [{"type": "add"|"update"|"delete"|"schedule"|"unschedule"|"plan_add"|"plan_update"|"plan_done"|"plan_day", "id": string|null, "track": "planned"|"actual"|null, "date": string|null, "title": string|null, "startTime": string|null, "durationMinutes": number|null, "status": "planned"|"done"|"cancelled"|null, "notes": string|null, "parent": string|null, "priority": number|null}]}`
 
 export function buildAssistantPrompt(request: AssistantRequest): AssistantPrompt {
   const first = addDaysISO(request.today < request.viewing ? request.today : request.viewing, -DAYS_BEFORE)
@@ -114,6 +136,8 @@ export function buildAssistantPrompt(request: AssistantRequest): AssistantPrompt
     )
   }
 
+  const planLines = describePlan(request.plan ?? [], request.blocks, refs)
+
   const history = request.history
     .slice(-HISTORY_TURNS)
     .map((turn) => `${turn.role === 'user' ? 'User' : 'Assistant'}: ${turn.text}`)
@@ -125,6 +149,9 @@ export function buildAssistantPrompt(request: AssistantRequest): AssistantPrompt
     '',
     `Events from ${first} to ${last}:`,
     lines.length > 0 ? lines.join('\n') : '  (none)',
+    '',
+    'Plan:',
+    planLines.length > 0 ? planLines.join('\n') : '  (empty)',
     '',
     'Conversation so far:',
     history.length > 0 ? history.join('\n') : '(this is the first message)',
@@ -162,6 +189,25 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
   const durationMinutes = parseDuration(raw.durationMinutes)
   const notes = typeof raw.notes === 'string' ? raw.notes : undefined
 
+  const planRef = (value: unknown) => (typeof value === 'string' && value.trim().startsWith('p') ? refs.get(value.trim()) : undefined)
+  const priority = typeof raw.priority === 'number' && Number.isFinite(raw.priority) ? clampPriority(Math.round(raw.priority)) : undefined
+  if (type === 'plan_day') return { kind: 'plan_day', date: date ?? viewing }
+  if (type === 'plan_add') {
+    if (!title) return null
+    const parent = raw.parent === null || raw.parent === undefined ? null : planRef(raw.parent)
+    if (parent === undefined) return null
+    return { kind: 'plan_add', title, parentId: parent, durationMinutes, priority }
+  }
+  if (type === 'schedule' || type === 'unschedule' || type === 'plan_done' || type === 'plan_update') {
+    const planId = planRef(raw.id)
+    if (!planId) return null
+    if (type === 'schedule') return { kind: 'schedule', planId, date: date ?? viewing, startMinutes }
+    if (type === 'unschedule') return { kind: 'unschedule', planId }
+    if (type === 'plan_done') return { kind: 'plan_done', planId, done: raw.status !== 'planned' }
+    if (!title && priority === undefined && durationMinutes === undefined) return null
+    return { kind: 'plan_update', planId, title, priority, durationMinutes }
+  }
+
   if (type === 'add') {
     const track: Track = raw.track === 'actual' ? 'actual' : 'planned'
     if (!title || startMinutes === undefined) return null
@@ -181,7 +227,7 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
     }
   }
 
-  const id = typeof raw.id === 'string' ? refs.get(raw.id.trim()) : undefined
+  const id = typeof raw.id === 'string' && raw.id.trim().startsWith('e') ? refs.get(raw.id.trim()) : undefined
   if (!id) return null
   if (type === 'delete') return { kind: 'delete', id }
   if (type !== 'update') return null
@@ -194,6 +240,42 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
   if (status) patch.status = status
   if (notes !== undefined) patch.notes = notes
   return Object.keys(patch).length > 0 ? { kind: 'update', id, patch } : null
+}
+
+/**
+ * The Plan as indented lines with p ids: goals, their milestones and steps, each with its state.
+ * Done goals are left out, and done items under open goals too when the list gets long.
+ */
+function describePlan(plan: PlanItem[], blocks: TimeBlock[], refs: Map<string, string>): string[] {
+  const byParent = new Map<string | null, PlanItem[]>()
+  for (const item of plan) byParent.set(item.parentId, [...(byParent.get(item.parentId) ?? []), item])
+  for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
+  const goals = (byParent.get(null) ?? []).filter((item) => planStatus(plan, blocks, item.id) !== 'done')
+  goals.sort((a, b) => planPriority(a) - planPriority(b) || a.order - b.order)
+  const total = plan.length
+  const lines: string[] = []
+  let count = 0
+  const visit = (item: PlanItem, depth: number) => {
+    if (lines.length >= PLAN_LINES) return
+    const status = planStatus(plan, blocks, item.id)
+    if (status === 'done' && depth > 0 && total > PLAN_LINES) return
+    count += 1
+    const ref = `p${count}`
+    refs.set(ref, item.id)
+    const level = levelOf(plan, item.id)
+    const kind = level === 1 ? 'goal' : level === 2 ? 'milestone' : 'step'
+    const children = byParent.get(item.id) ?? []
+    const slot = blocks
+      .filter((block) => block.planItemId === item.id && block.track === 'planned' && block.status !== 'skipped')
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)[0]
+    const state =
+      status === 'done' ? 'done' : slot ? `on the calendar ${slot.date} ${hhmm(slot.startMinutes)}` : children.length ? 'has waiting steps' : 'waiting'
+    const extra = level === 1 ? ` | priority ${planPriority(item)}` : children.length === 0 ? ` | ${item.durationMinutes} min` : ''
+    lines.push(`${'  '.repeat(depth + 1)}${ref} | ${kind} | ${item.title}${extra} | ${state}`)
+    for (const child of children) visit(child, depth + 1)
+  }
+  for (const goal of goals) visit(goal, 0)
+  return lines
 }
 
 function parseTime(value: unknown): number | undefined {

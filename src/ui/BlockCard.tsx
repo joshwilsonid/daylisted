@@ -78,6 +78,20 @@ export function BlockCard({
       data-testid={`block-${block.track}-${block.title}`}
       title={parents ? `${parents} › ${block.title}` : block.title}
       data-done={done ? 'true' : 'false'}
+      // Reachable with the keyboard: Tab to it, Enter to select (then the calendar keys apply).
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={`${parents ? `${parents} › ` : ''}${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${
+        done ? 'done' : skipped ? 'cancelled' : inProgress ? 'happening now' : 'not done'
+      }`}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || selected) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onSelect()
+        }
+      }}
       onPointerDown={onMoveStart}
       onClick={(event) => {
         event.stopPropagation()

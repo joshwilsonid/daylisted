@@ -13,10 +13,17 @@ function isTyping(target: EventTarget | null): boolean {
  * today, ← → change the day, N starts something new, / goes to the chat (search in Plan),
  * ? shows every shortcut.
  */
-export function useShortcuts(calendar: CalendarController, mode: AppMode, setMode: (mode: AppMode) => void, toggleHelp: () => void) {
-  const latest = useRef({ calendar, mode, setMode, toggleHelp })
+export function useShortcuts(
+  calendar: CalendarController,
+  mode: AppMode,
+  setMode: (mode: AppMode) => void,
+  toggleHelp: () => void,
+  week = false,
+  toggleWeek: () => void = () => {},
+) {
+  const latest = useRef({ calendar, mode, setMode, toggleHelp, week, toggleWeek })
   useEffect(() => {
-    latest.current = { calendar, mode, setMode, toggleHelp }
+    latest.current = { calendar, mode, setMode, toggleHelp, week, toggleWeek }
   })
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -31,7 +38,7 @@ export function useShortcuts(calendar: CalendarController, mode: AppMode, setMod
         }
       }
       if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return
-      const { calendar, mode, setMode, toggleHelp } = latest.current
+      const { calendar, mode, setMode, toggleHelp, week, toggleWeek } = latest.current
       // Rows picked in the Plan, or a selected activity, have their own arrow keys.
       const busy = (mode === 'plan' && calendar.planPicked.size > 0) || calendar.selectedId !== null
       const chat = () => document.querySelector<HTMLTextAreaElement>('[data-testid="nl-input"]')
@@ -52,7 +59,17 @@ export function useShortcuts(calendar: CalendarController, mode: AppMode, setMod
         case 'ArrowLeft':
         case 'ArrowRight':
           if (busy) return
-          calendar.setDate(addDaysISO(calendar.date, event.key === 'ArrowRight' ? 1 : -1))
+          calendar.setDate(addDaysISO(calendar.date, (event.key === 'ArrowRight' ? 1 : -1) * (week && mode === 'day' ? 7 : 1)))
+          break
+        case 'w':
+        case 'W':
+          if (mode !== 'day') return
+          toggleWeek()
+          break
+        case 'p':
+        case 'P':
+          if (mode !== 'day') return
+          calendar.planMyDay()
           break
         case 'n':
         case 'N': {
@@ -86,8 +103,10 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
     keys: [
       ['1 · 2 · 3', 'Reflect · Do · Plan'],
       ['T', 'Today'],
-      ['← →', 'Previous / next day'],
+      ['← →', 'Previous / next day (week in the week view)'],
+      ['W', 'Day / week view'],
       ['N', 'Add something new'],
+      ['P', 'Plan my day'],
       ['/', 'Chat (search in Plan)'],
       ['⌘Z · ⌘⇧Z', 'Undo / redo'],
       ['⌘C ⌘X ⌘V ⌘D', 'Copy, cut, paste, duplicate'],
@@ -100,6 +119,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
       ['↑ ↓', 'Move it 5 minutes'],
       ['Shift ↑ ↓', 'Shorter / longer by 5 minutes'],
       ['Space', 'Tick done / not done'],
+      ['L', 'Not now: do it later'],
       ['Tab · Shift Tab', 'Next / previous activity'],
       ['⌫', 'Delete'],
       ['Esc', 'Let go'],

@@ -27,6 +27,7 @@ export function DateField({
   return (
     <input
       type="date"
+      aria-label="Day"
       min="2000-01-01"
       max="2100-12-31"
       className={className}

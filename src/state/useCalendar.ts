@@ -53,6 +53,7 @@ import type {
 import { DAY_MINUTES, MAX_PLAN_LEVEL, MIN_DURATION } from '../domain/types'
 import { clearSampleDay, loadOrSeed, saveData } from '../storage/localStorageAdapter'
 import { loadHistory, saveHistory } from '../storage/historyStore'
+import { liveSlots, moveItemSlots, placeSteps, planDay, putOff, rescheduleMissed } from '../domain/scheduling'
 
 const UNDO_LIMIT = 100
 const UNDO_GROUP_MS = 800
@@ -128,10 +129,55 @@ export function useCalendar() {
     latest.current = data
   }, [data])
   const toldOverrun = useRef(new Set<string>())
+  // Set once `update` exists: the clock uses it for changes that belong in the undo history.
+  const updateRef = useRef<((recipe: (current: AppData) => AppData) => void) | null>(null)
+  // Missed activities moved back by Undo: they stay put in the Missed list.
+  const keepMissed = useRef(new Set<string>())
+  // Reminders already shown, so each start is told once.
+  const reminded = useRef(new Set<string>())
   useEffect(() => {
     const tick = () => {
       const at = new Date()
       setNow(at)
+      // Missed today: move to the next free time, highest priority first.
+      const missed = rescheduleMissed(latest.current.blocks, latest.current.plan ?? [], at, keepMissed.current)
+      if (missed.moved.length > 0 && updateRef.current) {
+        const change = updateRef.current
+        const before = new Map(missed.moved.map((block) => [block.id, block]))
+        change((current) => ({ ...current, blocks: rescheduleMissed(current.blocks, current.plan ?? [], at, keepMissed.current).blocks }))
+        const first = missed.blocks.find((block) => block.id === missed.moved[0].id)
+        setToast({
+          id: Date.now(),
+          text:
+            missed.moved.length === 1 && first
+              ? `Missed “${first.title}”: moved to ${shortClock(first.startMinutes)}.`
+              : `${missed.moved.length} missed activities moved to free time later today.`,
+          undo: () => {
+            for (const id of before.keys()) keepMissed.current.add(id)
+            change((current) => ({ ...current, blocks: current.blocks.map((block) => before.get(block.id) ?? block) }))
+          },
+        })
+      }
+      // Reminders, when switched on and allowed: as each planned activity starts.
+      const remind = latest.current.settings.reminders && 'Notification' in window && Notification.permission === 'granted'
+      if (remind) {
+        const day = todayISO(at)
+        const minute = nowMinutes(at)
+        for (const block of latest.current.blocks) {
+          const starting =
+            block.date === day &&
+            block.track === 'planned' &&
+            (block.status === 'open' || block.status === 'in_progress') &&
+            block.startMinutes <= minute &&
+            minute < block.startMinutes + 2
+          if (!starting || reminded.current.has(block.id)) continue
+          reminded.current.add(block.id)
+          new Notification(`Now: ${block.title}`, {
+            body: `${shortClock(block.startMinutes)} – ${shortClock(block.startMinutes + block.durationMinutes)}`,
+            tag: block.id,
+          })
+        }
+      }
       const { extended } = extendOverruns(latest.current.blocks, at)
       if (extended.length === 0) return
       setData((current) => syncUniversal({ ...current, blocks: extendOverruns(current.blocks, at).blocks }))
@@ -139,6 +185,7 @@ export function useCalendar() {
       if (fresh) {
         toldOverrun.current.add(fresh.id)
         setToast({ id: Date.now(), text: `“${fresh.title}” is running over: added 5 min. It keeps going until you tick it.` })
+        if (remind) new Notification(`Running over: ${fresh.title}`, { body: 'Added 5 minutes. Tick it when you’re done.', tag: `${fresh.id}-over` })
       }
     }
     const first = window.setTimeout(tick, 500)
@@ -206,6 +253,10 @@ export function useCalendar() {
     })
     keepHistory()
   }, [keepHistory])
+
+  useEffect(() => {
+    updateRef.current = update
+  }, [update])
 
   const undo = useCallback(() => {
     const previous = past.current.at(-1)
@@ -549,21 +600,21 @@ export function useCalendar() {
   const applyAssistant = useCallback(
     (actions: AssistantAction[]): AssistantUndo | null => {
       if (actions.length === 0) return null
-      const result = applyAssistantActions(data.blocks, actions)
-      if (result.undo.added.length === 0 && result.undo.previous.length === 0) return null
-      update((current) => ({ ...current, blocks: result.blocks }))
+      const result = applyAssistantActions(data.blocks, actions, new Date(), data.plan ?? [])
+      if (result.undo.added.length === 0 && result.undo.previous.length === 0 && !result.undo.plan) return null
+      update((current) => ({ ...current, blocks: result.blocks, plan: result.plan }))
       setSelectedId(null)
       // Show the day that changed, so the change does not happen out of sight.
       const [onlyDay] = result.dates
       if (result.dates.length === 1 && onlyDay && onlyDay !== date) setDate(onlyDay)
       return result.undo
     },
-    [data.blocks, date, update],
+    [data.blocks, data.plan, date, update],
   )
 
   const undoAssistant = useCallback(
     (undo: AssistantUndo) => {
-      update((current) => ({ ...current, blocks: revertAssistantChanges(current.blocks, undo) }))
+      update((current) => ({ ...current, blocks: revertAssistantChanges(current.blocks, undo), plan: undo.plan ?? current.plan }))
       setSelectedId(null)
       showToast('Undid the assistant’s changes.')
     },
@@ -1097,27 +1148,7 @@ export function useCalendar() {
           DAY_MINUTES - total,
         ),
       )
-      update((current) => {
-        let blocks = current.blocks
-        let at = start
-        for (const leaf of steps) {
-          const path = planPath(leaf.id)
-          const block = createBlock({
-            date: onDate,
-            track: 'planned',
-            title: leaf.title,
-            startMinutes: at,
-            durationMinutes: leaf.durationMinutes,
-            planItemId: leaf.id,
-            notes: path.length ? path.join(' › ') : undefined,
-            source: 'manual',
-            exact: true,
-          })
-          blocks = [...makeRoom(blocks, block).blocks, block]
-          at += leaf.durationMinutes
-        }
-        return { ...current, blocks }
-      })
+      update((current) => ({ ...current, blocks: placeSteps(current.blocks, current.plan ?? [], steps, onDate, start) }))
       const scheduled =
         steps.length === 1
           ? `Scheduled “${steps[0].title}” at ${shortClock(start)}.`
@@ -1128,7 +1159,56 @@ export function useCalendar() {
           : scheduled,
       )
     },
-    [currentMinutes, data.blocks, data.settings.snapMinutes, date, plan, planPath, provider, showToast, today, update],
+    [currentMinutes, data.blocks, data.settings.snapMinutes, date, plan, provider, showToast, today, update],
+  )
+
+  /** Plan my day: fill the free time on the day being viewed with waiting steps, by priority. */
+  const planMyDay = useCallback(() => {
+    const result = planDay(data.blocks, plan, date)
+    if (result.placed.length === 0) {
+      showToast(
+        unscheduledRoots(plan, data.blocks).length === 0
+          ? 'Nothing is waiting in Unscheduled: add goals and steps in Plan first.'
+          : result.left
+            ? 'No free time left on this day for the waiting steps.'
+            : 'Nothing waiting is a step yet: break goals into steps in Plan first.',
+      )
+      return
+    }
+    const added = new Set(result.placed.map((block) => block.id))
+    update((current) => ({ ...current, blocks: [...current.blocks, ...result.placed] }))
+    const first = result.placed[0]
+    setToast({
+      id: Date.now(),
+      text: `Planned ${result.placed.length} step${result.placed.length === 1 ? '' : 's'} from ${shortClock(first.startMinutes)}${result.left ? `; ${result.left} didn’t fit` : ''}.`,
+      undo: () => update((current) => ({ ...current, blocks: current.blocks.filter((block) => !added.has(block.id)) })),
+    })
+  }, [data.blocks, date, plan, showToast, update])
+
+  /** Not now: put the activity off until after the next thing, and move the plans after it up. */
+  const notNow = useCallback(
+    (id: string) => {
+      const before = data.blocks
+      const result = putOff(before, id)
+      if (!result) {
+        showToast('Only a planned activity that isn’t done can be put off.')
+        return
+      }
+      update((current) => ({ ...current, blocks: putOff(current.blocks, id)?.blocks ?? current.blocks }))
+      setSelectedId(null)
+      const when = result.block.date === date ? shortClock(result.block.startMinutes) : `${formatShortDate(result.block.date)}, ${shortClock(result.block.startMinutes)}`
+      const moved = new Map(before.map((block) => [block.id, block]))
+      setToast({
+        id: Date.now(),
+        text: `Not now: “${result.block.title}” moved to ${when}.`,
+        undo: () =>
+          update((current) => ({
+            ...current,
+            blocks: current.blocks.map((block) => (result.blocks.some((entry) => entry.id === block.id) ? (moved.get(block.id) ?? block) : block)),
+          })),
+      })
+    },
+    [data.blocks, date, showToast, update],
   )
 
   /**
@@ -1139,31 +1219,11 @@ export function useCalendar() {
     (id: string, onDate: string, startMinutes: number) => {
       const item = plan.find((entry) => entry.id === id)
       if (!item) return
-      const ids = new Set(subtreeIds(plan, id))
-      const live = data.blocks
-        .filter((block) => block.planItemId && ids.has(block.planItemId) && block.status !== 'done' && block.status !== 'skipped' && block.track === 'planned')
-        .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
-      if (live.length === 0) {
+      if (liveSlots(data.blocks, plan, id).length === 0) {
         schedulePlanItem(id, startMinutes, onDate)
         return
       }
-      const first = live[0]
-      const delta = startMinutes - first.startMinutes
-      const moving = new Set(live.map((block) => block.id))
-      update((current) => {
-        const moved = current.blocks
-          .filter((block) => moving.has(block.id))
-          .map((block) =>
-            touchBlock(block, {
-              date: onDate,
-              startMinutes: Math.max(0, Math.min(DAY_MINUTES - block.durationMinutes, block.startMinutes + delta)),
-              status: 'open',
-            }),
-          )
-        let blocks = current.blocks.filter((block) => !moving.has(block.id))
-        for (const block of moved) blocks = [...makeRoom(blocks, block).blocks, block]
-        return { ...current, blocks }
-      })
+      update((current) => ({ ...current, blocks: moveItemSlots(current.blocks, current.plan ?? [], id, onDate, startMinutes) ?? current.blocks }))
       showToast(`Moved “${item.title}” to ${onDate === today ? 'today' : formatShortDate(onDate)} at ${shortClock(startMinutes)}.`)
     },
     [data.blocks, plan, schedulePlanItem, showToast, today, update],
@@ -1264,6 +1324,29 @@ export function useCalendar() {
     [update],
   )
 
+  /** Replace everything with a backup file's contents; ⌘Z brings back what was there. */
+  const importData = useCallback(
+    (backup: AppData) => {
+      update(() => ({ ...backup, blocks: resolveOverlaps(backup.blocks) }))
+      setSelectedId(null)
+      setDate(todayISO())
+      setToast({ id: Date.now(), text: `Restored ${backup.blocks.length} activities and ${(backup.plan ?? []).length} Plan items from the backup. ⌘Z to undo.` })
+    },
+    [update],
+  )
+
+  /** Start fresh: clear the calendar, Plan, tasks and reflections, keeping settings. */
+  const startFresh = useCallback(() => {
+    update((current) => ({ ...current, blocks: [], plan: [], tasks: [], activities: [], reflections: {}, sampleSeeded: true, sampleCleared: true }))
+    setSelectedId(null)
+    setToast({ id: Date.now(), text: 'Started fresh: everything is cleared. ⌘Z to undo.' })
+  }, [update])
+
+  const setReminders = useCallback(
+    (reminders: boolean) => update((current) => ({ ...current, settings: { ...current.settings, reminders } })),
+    [update],
+  )
+
   const clearSample = useCallback(() => {
     update((current) => clearSampleDay(current, todayISO()))
     showToast('Sample day cleared.')
@@ -1331,6 +1414,8 @@ export function useCalendar() {
     editPlanItem,
     deletePlanItem,
     deletePlanItems,
+    planMyDay,
+    notNow,
     undo,
     redo,
     pastePlanClip,
@@ -1348,6 +1433,9 @@ export function useCalendar() {
     setZoom,
     setSnap,
     clearSample,
+    importData,
+    startFresh,
+    setReminders,
     restoreSample,
     showToast,
     hasSample: data.blocks.some((block) => block.source === 'sample'),

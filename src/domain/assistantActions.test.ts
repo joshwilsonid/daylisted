@@ -48,3 +48,51 @@ describe('applyAssistantActions', () => {
     expect(reverted.find((block) => block.id === walk.id)?.startMinutes).toBe(930)
   })
 })
+
+describe('assistant Plan actions', () => {
+  const item = (id: string, parentId: string | null, order: number) => ({
+    id,
+    title: id,
+    parentId,
+    order,
+    durationMinutes: 20,
+    done: false,
+    createdAt: '2026-12-22T00:00:00.000Z',
+  })
+  const plan = [item('Work', null, 0), item('Ship', 'Work', 0), item('Write', 'Ship', 0), item('Test', 'Ship', 1)]
+  const now = new Date(2026, 11, 22, 8, 0)
+
+  it('schedules a goal’s steps in order, and one Undo takes them off and restores the Plan', () => {
+    const turn = applyAssistantActions(
+      [],
+      [
+        { kind: 'schedule', planId: 'Work', date: '2026-12-22', startMinutes: 600 },
+        { kind: 'plan_add', title: 'Docs', parentId: 'Ship' },
+      ],
+      now,
+      plan,
+    )
+    expect(turn.blocks.map((block) => [block.title, block.startMinutes])).toEqual([
+      ['Write', 600],
+      ['Test', 620],
+    ])
+    expect(turn.plan.map((entry) => entry.title)).toContain('Docs')
+    expect(revertAssistantChanges(turn.blocks, turn.undo)).toEqual([])
+    expect(turn.undo.plan).toBe(plan)
+  })
+})
+
+describe('scheduling something already on the calendar', () => {
+  it('moves its slots there instead of doing nothing', () => {
+    const plan = [
+      { id: 'G', title: 'G', parentId: null, order: 0, durationMinutes: 20, done: false, createdAt: '' },
+      { id: 'M', title: 'M', parentId: 'G', order: 0, durationMinutes: 20, done: false, createdAt: '' },
+      { id: 'S', title: 'S', parentId: 'M', order: 0, durationMinutes: 20, done: false, createdAt: '' },
+    ]
+    const now = new Date(2026, 11, 22, 8, 0)
+    const first = applyAssistantActions([], [{ kind: 'schedule', planId: 'S', date: '2026-12-22', startMinutes: 19 * 60 }], now, plan)
+    const second = applyAssistantActions(first.blocks, [{ kind: 'schedule', planId: 'S', date: '2026-12-23', startMinutes: 600 }], now, plan)
+    expect(second.blocks.map((block) => [block.date, block.startMinutes])).toEqual([['2026-12-23', 600]])
+    expect(revertAssistantChanges(second.blocks, second.undo).map((block) => [block.date, block.startMinutes])).toEqual([['2026-12-22', 19 * 60]])
+  })
+})

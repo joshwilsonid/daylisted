@@ -31,7 +31,13 @@ export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
         <p className="mt-1 text-sm text-muted">What you got done, and where your time went.</p>
 
         <div className="mt-5">
-          <InsightsDashboard blocks={calendar.data.blocks} end={calendar.date} today={calendar.today} />
+          <InsightsDashboard
+            blocks={calendar.data.blocks}
+            plan={calendar.data.plan ?? []}
+            end={calendar.date}
+            today={calendar.today}
+            nowMinutes={calendar.currentMinutes}
+          />
         </div>
 
         <h3 className="mt-8 text-lg font-semibold tracking-tight">Notes on {formatLongDate(calendar.date)}</h3>

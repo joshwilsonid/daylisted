@@ -109,6 +109,7 @@ export function AgentBar({ calendar }: AgentBarProps) {
         viewing: calendar.date,
         nowMinutes: calendar.currentMinutes,
         blocks: calendar.data.blocks,
+        plan: calendar.data.plan ?? [],
         history,
         message: text,
       })

@@ -745,6 +745,7 @@ function TitleField({
       <input
         className="w-full rounded-md border border-line bg-surface px-2 py-0.5 text-sm"
         value={draft}
+        aria-label="Title"
         autoFocus
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
@@ -812,6 +813,7 @@ function AddField({
       <input
         className="min-w-0 flex-1 rounded-full border border-line bg-raised px-4 py-2 text-sm placeholder:text-muted"
         placeholder={placeholder}
+        aria-label={placeholder}
         value={title}
         autoFocus={autoFocus}
         onChange={(event) => setTitle(event.target.value)}

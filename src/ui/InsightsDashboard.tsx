@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { rangeInsights, type ActivityInsight, type DayInsight } from '../domain/insights'
+import { planVsReality, rangeInsights, type ActivityInsight, type DayInsight, type PlanReality } from '../domain/insights'
 import { formatMinutes, formatRate } from '../domain/stats'
 import { formatShortDate, parseISODate } from '../domain/time'
-import type { TimeBlock } from '../domain/types'
+import type { PlanItem, TimeBlock } from '../domain/types'
 
 /* Validated with the dataviz palette checker on the card surface (#1e1f20):
    done red and not-done green match the calendar (red = stop, green = go). Both clear 3:1 against the card; the pair is told apart by the legend, the 2px gap and the table view as well as colour. */
@@ -19,14 +19,17 @@ const RANGES = [
 
 interface InsightsDashboardProps {
   blocks: TimeBlock[]
+  plan: PlanItem[]
   /** Last day of the range: the day being viewed. */
   end: string
   today: string
+  nowMinutes: number
 }
 
-export function InsightsDashboard({ blocks, end, today }: InsightsDashboardProps) {
+export function InsightsDashboard({ blocks, plan, end, today, nowMinutes }: InsightsDashboardProps) {
   const [days, setDays] = useState<number>(7)
   const insights = useMemo(() => rangeInsights(blocks, end, days, today), [blocks, end, days, today])
+  const reality = useMemo(() => planVsReality(blocks, plan, insights.start, end, today, nowMinutes), [blocks, plan, insights.start, end, today, nowMinutes])
   const rangeLabel = days === 1 ? formatShortDate(end) : `${formatShortDate(insights.start)} – ${formatShortDate(end)}`
 
   return (
@@ -69,6 +72,8 @@ export function InsightsDashboard({ blocks, end, today }: InsightsDashboardProps
 
       {days > 1 ? <DailyChart days={insights.days} /> : null}
 
+      <PlanAgainstReality reality={reality} />
+
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <Card title="Where your time went" subtitle="Time done, by activity">
           {insights.topActivities.length > 0 ? (
@@ -110,6 +115,71 @@ function Card({ title, subtitle, children }: { title: string; subtitle: string; 
 }
 
 /** Ranked horizontal bars in one hue, value at the tip. */
+/** Each goal's planned time with the part done, and how the plan held up. */
+function PlanAgainstReality({ reality }: { reality: PlanReality }) {
+  const max = Math.max(1, ...reality.goals.map((goal) => goal.plannedMinutes))
+  return (
+    <div className="mt-3 grid gap-3 md:grid-cols-[3fr_2fr]" data-testid="plan-vs-reality">
+      <Card title="Plan against reality" subtitle="Planned time for each goal, with the part done">
+        {reality.goals.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted">Nothing planned in this range.</p>
+        ) : (
+          <>
+            <ul className="space-y-2" data-testid="goal-progress">
+              {reality.goals.map((goal) => {
+                const share = goal.plannedMinutes ? goal.doneMinutes / goal.plannedMinutes : 0
+                return (
+                  <li key={goal.id ?? 'one-offs'} className="grid grid-cols-[minmax(0,8rem)_1fr] items-center gap-3 text-sm">
+                    <span className="truncate text-ink" title={goal.title}>
+                      {goal.title}
+                    </span>
+                    <span
+                      className="flex items-center gap-2"
+                      title={`${goal.title}: ${formatMinutes(goal.doneMinutes)} done of ${formatMinutes(goal.plannedMinutes)} planned`}
+                    >
+                      <span className="flex h-3.5 gap-[2px]" style={{ width: `${(goal.plannedMinutes / max) * 70}%`, minWidth: 4 }}>
+                        {goal.doneMinutes > 0 ? <span className="h-full rounded-l-[4px]" style={{ flex: goal.doneMinutes, background: DONE_COLOR }} /> : null}
+                        {goal.plannedMinutes > goal.doneMinutes ? (
+                          <span className="h-full rounded-r-[4px]" style={{ flex: goal.plannedMinutes - goal.doneMinutes, background: OPEN_FILL }} />
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 text-xs tabular-nums text-muted">
+                        {formatMinutes(goal.doneMinutes)} / {formatMinutes(goal.plannedMinutes)} · {formatRate(share)}
+                      </span>
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+            <div className="mt-3 flex gap-4 text-xs text-muted">
+              <LegendKey color={DONE_COLOR} label="Done" />
+              <LegendKey color={OPEN_COLOR} label="Planned, not done" />
+            </div>
+          </>
+        )}
+      </Card>
+      <Card title="How the plan held up" subtitle="In this range">
+        <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm" data-testid="plan-held-up">
+          {reality.bands.map((band) => (
+            <div key={band.label} className="contents">
+              <dt className="text-muted">{band.label} done</dt>
+              <dd className="text-right tabular-nums">{band.planned ? `${formatRate(band.done / band.planned)} of ${formatMinutes(band.planned)}` : '—'}</dd>
+            </div>
+          ))}
+          <dt className="text-muted">Ran over</dt>
+          <dd className="text-right tabular-nums">
+            {reality.overrunCount ? `${reality.overrunCount}× · +${formatMinutes(reality.overrunMinutes)}` : 'Never'}
+          </dd>
+          <dt className="text-muted">Moved for you</dt>
+          <dd className="text-right tabular-nums">{reality.movedCount ? `${reality.movedCount}×` : 'Never'}</dd>
+          <dt className="text-muted">Missed, still waiting</dt>
+          <dd className="text-right tabular-nums">{reality.missedCount || 'None'}</dd>
+        </dl>
+      </Card>
+    </div>
+  )
+}
+
 function RankedBars({ items, testId }: { items: ActivityInsight[]; testId: string }) {
   const max = Math.max(1, ...items.map((item) => item.minutes))
   return (

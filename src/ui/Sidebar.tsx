@@ -64,7 +64,12 @@ export function Sidebar({ calendar, onPickDate, footer }: SidebarProps) {
   }
 
   return (
-    <aside className="relative flex shrink-0 flex-col bg-paper" style={{ width }} data-testid="sidebar">
+    // On a narrow screen it slides over the calendar as a drawer instead of taking its own column.
+    <aside
+      className="fixed inset-y-0 left-0 z-[85] flex max-w-[88vw] shrink-0 flex-col bg-paper shadow-2xl md:relative md:inset-auto md:z-auto md:max-w-none md:shadow-none"
+      style={{ width }}
+      data-testid="sidebar"
+    >
       <div
         role="separator"
         aria-orientation="vertical"
@@ -214,6 +219,17 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
       >
         {tab === 'unscheduled' ? (
           <>
+            {calendar.unscheduled.length > 0 ? (
+              <button
+                type="button"
+                className="mb-2 w-full rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90"
+                onClick={calendar.planMyDay}
+                title="Fill the free time on this day with waiting steps, top priority first (P)"
+                data-testid="plan-my-day"
+              >
+                Plan my day
+              </button>
+            ) : null}
             <ActivityInput calendar={calendar} />
             {counts.unscheduled === 0 ? (
               <Hint>
@@ -537,6 +553,7 @@ function ActivityInput({ calendar }: { calendar: CalendarController }) {
       <input
         className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
         placeholder="Add something to do"
+        aria-label="Add something to do"
         value={title}
         onChange={(event) => setTitle(event.target.value)}
         data-testid="activity-title"

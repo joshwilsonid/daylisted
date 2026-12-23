@@ -64,3 +64,50 @@ describe('parseAssistantReply', () => {
     expect(result.rejected).toBe(3)
   })
 })
+
+describe('the Plan in the assistant', () => {
+  const item = (id: string, parentId: string | null, order: number, extra = {}) => ({
+    id,
+    title: id,
+    parentId,
+    order,
+    durationMinutes: 20,
+    done: false,
+    createdAt: '2026-12-22T00:00:00.000Z',
+    ...extra,
+  })
+  const plan = [item('Work', null, 0, { priority: 2 }), item('Ship', 'Work', 0), item('Write tests', 'Ship', 0)]
+  const withPlan = { ...request, plan, message: 'Put write tests on at 5' }
+
+  it('lists goals, milestones and steps with p ids and their state', () => {
+    const { prompt, refs } = buildAssistantPrompt(withPlan)
+    expect(prompt).toContain('p1 | goal | Work | priority 2 | has waiting steps')
+    expect(prompt).toContain('p3 | step | Write tests | 20 min | waiting')
+    expect(refs.get('p3')).toBe('Write tests')
+  })
+
+  it('turns Plan replies into Plan actions, and refuses ids of the wrong kind', () => {
+    const { refs } = buildAssistantPrompt(withPlan)
+    const empty = { id: null, track: null, date: null, title: null, startTime: null, durationMinutes: null, status: null, notes: null, parent: null, priority: null }
+    const result = parseAssistantReply(
+      JSON.stringify({
+        reply: 'Done',
+        actions: [
+          { ...empty, type: 'schedule', id: 'p3', startTime: '17:00' },
+          { ...empty, type: 'plan_add', title: 'Release notes', parent: 'p2', durationMinutes: 15 },
+          { ...empty, type: 'plan_day', date: '2026-12-23' },
+          { ...empty, type: 'schedule', id: 'e1' },
+          { ...empty, type: 'update', id: 'p1', title: 'x' },
+        ],
+      }),
+      refs,
+      '2026-12-22',
+    )
+    expect(result.actions).toEqual([
+      { kind: 'schedule', planId: 'Write tests', date: '2026-12-22', startMinutes: 17 * 60 },
+      { kind: 'plan_add', title: 'Release notes', parentId: 'Ship', durationMinutes: 15, priority: undefined },
+      { kind: 'plan_day', date: '2026-12-23' },
+    ])
+    expect(result.rejected).toBe(2)
+  })
+})

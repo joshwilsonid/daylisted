@@ -39,6 +39,10 @@ export interface TimeBlock {
   updatedAt: string
   /** Set when it was ticked done while still on, so unticking can put everything back. */
   finishedEarly?: FinishedEarly
+  /** Minutes added because it ran over its time (for Reflect). */
+  overrunMinutes?: number
+  /** Times it was moved for you: missed and rescheduled, or put off with Not now (for Reflect). */
+  moves?: number
 }
 
 export interface FinishedEarly {
@@ -71,6 +75,8 @@ export interface AppSettings {
   snapMinutes: SnapMinutes
   /** Set once saved settings have been moved to 5-minute steps, so a later choice of 10 sticks. */
   fiveMinuteSteps?: boolean
+  /** Browser notifications when an activity starts and when one runs over. */
+  reminders?: boolean
 }
 
 /** Something to do that has not been given a time yet. */

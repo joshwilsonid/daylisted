@@ -1,3 +1,4 @@
+import { mergeTouching } from './makeRoom'
 import { childrenOf, leavesOf, levelOf, planStatus } from './plan'
 import { clampPriority, DEFAULT_PRIORITY, priorityOf } from './priority'
 import { createId } from './time'
@@ -15,8 +16,9 @@ import { MAX_PLAN_LEVEL, type AppData, type PlanItem, type TimeBlock } from './t
  */
 export function syncUniversal(data: AppData): AppData {
   let plan = data.plan ?? []
-  let blocks = data.blocks
-  let changed = false
+  // Pieces of one activity that touch join back up.
+  let blocks = mergeTouching(data.blocks)
+  let changed = blocks !== data.blocks
   const nextOrder = () => childrenOf(plan, null).length
 
   // 1. The old Unscheduled list becomes level 1 Plan items (or sets the priority of the one it came from).

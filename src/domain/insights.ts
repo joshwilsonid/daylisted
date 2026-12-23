@@ -1,5 +1,6 @@
 import { addDaysISO } from './time'
-import type { TimeBlock } from './types'
+import { clampPriority, DEFAULT_PRIORITY } from './priority'
+import type { PlanItem, TimeBlock } from './types'
 
 export interface DayInsight {
   date: string
@@ -172,4 +173,78 @@ export function upcomingBlocks(blocks: TimeBlock[], today: string, nowMinutes: n
         (block.date > today || (block.date === today && block.startMinutes + block.durationMinutes > nowMinutes)),
     )
     .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+}
+
+export interface GoalProgress {
+  /** The goal's id, or null for activities that aren't part of a goal. */
+  id: string | null
+  title: string
+  priority: number
+  plannedMinutes: number
+  doneMinutes: number
+}
+
+export interface PlanReality {
+  goals: GoalProgress[]
+  /** Completion by priority band: 1–3, 4–6, 7–10. */
+  bands: { label: string; planned: number; done: number }[]
+  overrunCount: number
+  overrunMinutes: number
+  movedCount: number
+  /** Planned, not done and in the past: still waiting in Missed. */
+  missedCount: number
+}
+
+/**
+ * Plan against reality over a range: how much of each goal's planned time got done, how the
+ * priorities held up, and how often things ran over, were moved or were missed.
+ */
+export function planVsReality(blocks: TimeBlock[], plan: PlanItem[], start: string, end: string, today: string, nowMinutes: number): PlanReality {
+  const byId = new Map(plan.map((item) => [item.id, item]))
+  const goalOf = (id: string | undefined) => {
+    let item = id ? byId.get(id) : undefined
+    while (item?.parentId) item = byId.get(item.parentId)
+    return item
+  }
+  const inRange = blocks.filter((block) => block.track === 'planned' && block.status !== 'skipped' && block.date >= start && block.date <= end)
+  const goals = new Map<string | null, GoalProgress>()
+  const bands = [
+    { label: 'Priority 1–3', planned: 0, done: 0 },
+    { label: 'Priority 4–6', planned: 0, done: 0 },
+    { label: 'Priority 7–10', planned: 0, done: 0 },
+  ]
+  let overrunCount = 0
+  let overrunMinutes = 0
+  let movedCount = 0
+  let missedCount = 0
+  for (const block of inRange) {
+    const goal = goalOf(block.planItemId)
+    // A one-off made on the calendar is its own goal in the Plan: it counts as a one-off here.
+    const own = goal && (goal.origin !== 'calendar' || goal.id !== block.planItemId) ? goal : undefined
+    const key = own?.id ?? null
+    const priority = own ? clampPriority(own.priority ?? DEFAULT_PRIORITY) : clampPriority(goal?.priority ?? DEFAULT_PRIORITY)
+    const entry = goals.get(key) ?? { id: key, title: own?.title ?? 'One-offs', priority: own ? priority : 99, plannedMinutes: 0, doneMinutes: 0 }
+    const done = block.status === 'done'
+    entry.plannedMinutes += block.durationMinutes
+    if (done) entry.doneMinutes += block.durationMinutes
+    goals.set(key, entry)
+    const band = bands[priority <= 3 ? 0 : priority <= 6 ? 1 : 2]
+    band.planned += block.durationMinutes
+    if (done) band.done += block.durationMinutes
+    if (block.overrunMinutes) {
+      overrunCount += 1
+      overrunMinutes += block.overrunMinutes
+    }
+    movedCount += block.moves ?? 0
+    const over = block.date < today || (block.date === today && block.startMinutes + block.durationMinutes <= nowMinutes)
+    if (!done && over) missedCount += 1
+  }
+  return {
+    goals: [...goals.values()].sort((a, b) => a.priority - b.priority || b.plannedMinutes - a.plannedMinutes),
+    bands,
+    overrunCount,
+    overrunMinutes,
+    movedCount,
+    missedCount,
+  }
 }

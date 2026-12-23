@@ -152,3 +152,34 @@ export function resolveOverlaps(blocks: TimeBlock[], now = new Date()): TimeBloc
   }
   return current
 }
+
+/**
+ * Pieces of the same activity that end up touching (after a break between them is removed, say)
+ * join back into one.
+ */
+export function mergeTouching(blocks: TimeBlock[]): TimeBlock[] {
+  const sorted = [...blocks].sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+  const gone = new Set<string>()
+  const grown = new Map<string, TimeBlock>()
+  let previous: TimeBlock | null = null
+  for (const block of sorted) {
+    const last: TimeBlock | null = previous ? (grown.get(previous.id) ?? previous) : null
+    if (
+      last &&
+      block.planItemId &&
+      last.planItemId === block.planItemId &&
+      last.date === block.date &&
+      last.track === block.track &&
+      last.status === block.status &&
+      last.title === block.title &&
+      last.startMinutes + last.durationMinutes === block.startMinutes
+    ) {
+      grown.set(last.id, { ...last, durationMinutes: last.durationMinutes + block.durationMinutes })
+      gone.add(block.id)
+      continue
+    }
+    previous = block
+  }
+  if (gone.size === 0) return blocks
+  return blocks.filter((block) => !gone.has(block.id)).map((block) => grown.get(block.id) ?? block)
+}

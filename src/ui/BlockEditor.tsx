@@ -140,6 +140,17 @@ export function BlockEditor({ calendar }: BlockEditorProps) {
           <button
             type="button"
             className="rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink"
+            onClick={() => calendar.notNow(block.id)}
+            title="Do it later: it moves after the next thing, and what follows moves up (L)"
+            data-testid="editor-not-now"
+          >
+            Not now
+          </button>
+        ) : null}
+        {block.track === 'planned' && block.status !== 'done' && block.status !== 'skipped' ? (
+          <button
+            type="button"
+            className="rounded-lg border border-line px-3 py-1.5 text-sm"
             onClick={() => calendar.unscheduleBlock(block.id)}
             title="Take it off the calendar and put it back in Unscheduled"
             data-testid="editor-unschedule"

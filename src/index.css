@@ -44,11 +44,14 @@ body {
   font-family: var(--font-sans);
 }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+/* In the base layer, so a text size set on a button or box (text-sm and so on) wins over it. */
+@layer base {
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
 }
 
 .timeline-scroll {

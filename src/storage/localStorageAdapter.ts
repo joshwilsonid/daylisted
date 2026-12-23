@@ -42,6 +42,16 @@ function readStored(storage: ReadableStorage, key: string): AppData | null {
   }
 }
 
+/** A backup file's contents, checked like saved data; null if it isn't a Daylisted backup. */
+export function parseBackup(text: string): AppData | null {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return isAppData(parsed) ? withFiveMinuteSteps(parsed) : null
+  } catch {
+    return null
+  }
+}
+
 export function loadData(storage: ReadableStorage = localStorage): AppData | null {
   return readStored(storage, STORAGE_KEY) ?? readStored(storage, LEGACY_STORAGE_KEY)
 }

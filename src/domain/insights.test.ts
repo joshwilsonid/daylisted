@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createBlock } from './blocks'
-import { missedBlocks, rangeInsights, upcomingBlocks } from './insights'
+import { missedBlocks, planVsReality, rangeInsights, upcomingBlocks } from './insights'
 import type { BlockStatus, Track } from './types'
 
 const block = (date: string, title: string, start: number, minutes: number, status: BlockStatus, track: Track = 'planned') =>
@@ -77,5 +77,29 @@ describe('upcomingBlocks', () => {
       block('2027-02-01', 'Far away', 9 * 60, 30, 'open'),
     ]
     expect(upcomingBlocks(blocks, '2026-12-22', 10 * 60).map((item) => item.title)).toEqual(['Running', 'Tomorrow'])
+  })
+})
+
+describe('plan vs reality', () => {
+  const plan = [
+    { id: 'g', title: 'Launch', parentId: null, order: 0, durationMinutes: 0, done: false, createdAt: '', priority: 2 },
+    { id: 'm', title: 'Prep', parentId: 'g', order: 0, durationMinutes: 0, done: false, createdAt: '' },
+    { id: 's', title: 'Write', parentId: 'm', order: 0, durationMinutes: 30, done: false, createdAt: '' },
+    { id: 'o', title: 'Lunch', parentId: null, order: 1, durationMinutes: 30, done: false, createdAt: '', origin: 'calendar' as const },
+  ]
+  const make = (planItemId: string, start: number, status: 'open' | 'done', extra = {}) => ({
+    ...createBlock({ date: '2026-12-22', track: 'planned', title: planItemId, startMinutes: start, durationMinutes: 30, status, planItemId, exact: true }),
+    ...extra,
+  })
+
+  it('totals each goal’s planned and done time, and counts overruns, moves and misses', () => {
+    const blocks = [make('s', 540, 'done', { overrunMinutes: 10 }), make('s', 600, 'open', { moves: 2 }), make('o', 720, 'done')]
+    const result = planVsReality(blocks, plan, '2026-12-16', '2026-12-22', '2026-12-22', 13 * 60)
+    expect(result.goals.map((goal) => [goal.title, goal.plannedMinutes, goal.doneMinutes])).toEqual([
+      ['Launch', 60, 30],
+      ['One-offs', 30, 30],
+    ])
+    expect(result.bands[0]).toEqual({ label: 'Priority 1–3', planned: 60, done: 30 })
+    expect([result.overrunCount, result.overrunMinutes, result.movedCount, result.missedCount]).toEqual([1, 10, 2, 1])
   })
 })

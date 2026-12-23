@@ -129,3 +129,9 @@ export function createId(): string {
   }
   return `id_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
 }
+
+/** Monday of the week a day falls in. */
+export function weekStart(iso: string): string {
+  const day = parseISODate(iso).getDay()
+  return addDaysISO(iso, -((day + 6) % 7))
+}

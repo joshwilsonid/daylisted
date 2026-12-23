@@ -154,6 +154,11 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
           event.preventDefault()
           calendar.toggleBlockDone(block.id)
           return
+        case 'l':
+        case 'L':
+          event.preventDefault()
+          calendar.notNow(block.id)
+          return
         case 'Tab': {
           event.preventDefault()
           const day = calendar.dayBlocks.filter((item) => item.status !== 'skipped').sort((a, b) => a.startMinutes - b.startMinutes)
