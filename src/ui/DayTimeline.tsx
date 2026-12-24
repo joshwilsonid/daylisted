@@ -4,7 +4,7 @@ import { goalColor } from '../domain/universal'
 import { ColourPicker } from './ColourPicker'
 import { ZoomControl } from './ZoomControl'
 import { tasksForDate, type TaskOnDate } from '../domain/tasks'
-import { formatHourLabel, parseISODate, shortRange, snapTo } from '../domain/time'
+import { formatHourLabel, parseISODate, shortClock, shortRange, snapTo } from '../domain/time'
 import { DAY_MINUTES, FIT_HOURS, MIN_DURATION, ZOOM_PX_PER_MINUTE, type TimeBlock, type Track } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 import { ACTIVITY_MIME, activityDrag } from './activityDrag'
@@ -15,8 +15,6 @@ import { BlockCard, TaskChip } from './BlockCard'
 interface DayTimelineProps {
   calendar: CalendarController
   onOpenTasks: () => void
-  /** Narrow, beside the Plan: hides the hint line. */
-  compact?: boolean
 }
 
 interface DragState {
@@ -48,7 +46,7 @@ function timeZoneLabel(): string {
   }
 }
 
-export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimelineProps) {
+export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
   /** The pointer moved during this drag (so letting go isn't a click). */
@@ -159,11 +157,21 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
   useEffect(() => {
     const node = scrollerRef.current
     if (!node) return
-    const target = calendar.date === calendar.today ? calendar.currentMinutes : 8 * 60
-    node.scrollTop = Math.max(0, target * pxPerMinute - 160)
+    // Today opens with now in the middle; other days on the morning.
+    node.scrollTop =
+      calendar.date === calendar.today ? calendar.currentMinutes * pxPerMinute - node.clientHeight / 2 : 8 * 60 * pxPerMinute - 160
     // Only re-centre when the day or zoom changes, not every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calendar.date, calendar.today, pxPerMinute])
+
+  // The Now button (or T) brings the current time back to the middle, wherever the calendar was scrolled to.
+  useEffect(() => {
+    const node = scrollerRef.current
+    if (!node || calendar.todayJump === 0) return
+    node.scrollTo({ top: calendar.currentMinutes * pxPerMinute - node.clientHeight / 2, behavior: 'smooth' })
+    // Only when Now is pressed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendar.todayJump])
 
   useEffect(() => {
     const node = scrollerRef.current
@@ -512,10 +520,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
             </span>
           </div>
           <div className="flex items-end gap-4">
-            <p className={`hidden pb-2.5 text-[11px] text-muted ${compact ? '' : 'xl:block'}`}>
-              Drag on empty time to add (before now logs it) · ⌘-click or drag down the hours to select several
-            </p>
-            <ZoomControl calendar={calendar} hoursShown={fitHeight > 0 ? fitHeight / (pxPerMinute * 60) : 8} />
+            <ZoomControl calendar={calendar} height={fitHeight} />
           </div>
         </div>
       </div>
@@ -547,15 +552,29 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
             }}
             data-testid="hour-labels"
           >
-            {hours.slice(1).map((hour) => (
+            {hours
+              .slice(1)
+              // An hour label the current time would cover steps aside.
+              .filter((hour) => !isToday || Math.abs(hour * 60 - calendar.currentMinutes) * pxPerMinute >= 18)
+              .map((hour) => (
+                <div
+                  key={hour}
+                  className="absolute right-3 text-[11px] text-muted"
+                  style={{ top: hour * 60 * pxPerMinute - 8 }}
+                >
+                  {formatHourLabel(hour)}
+                </div>
+              ))}
+            {/* The current time, beside its line. */}
+            {isToday ? (
               <div
-                key={hour}
-                className="absolute right-3 text-[11px] text-muted"
-                style={{ top: hour * 60 * pxPerMinute - 8 }}
+                className="pointer-events-none absolute right-2.5 z-10 -translate-y-1/2 text-xs font-semibold whitespace-nowrap tabular-nums text-now-line"
+                style={{ top: calendar.currentMinutes * pxPerMinute }}
+                data-testid="now-time"
               >
-                {formatHourLabel(hour)}
+                {shortClock(calendar.currentMinutes)}
               </div>
-            ))}
+            ) : null}
           </div>
 
           <div
@@ -697,8 +716,8 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
                 data-testid="now-indicator"
               >
                 <div className="relative">
-                  <div className="absolute -top-1.5 left-0 h-3 w-3 rounded-full bg-now" />
-                  <div className="ml-1.5 h-0.5 bg-now" />
+                  <div className="absolute -top-1.5 left-0 h-3 w-3 rounded-full bg-now-line shadow-[0_0_0_1px_rgba(0,0,0,0.45)]" />
+                  <div className="ml-1.5 h-0.5 bg-now-line shadow-[0_0_0_1px_rgba(0,0,0,0.45)]" />
                 </div>
               </div>
             ) : null}

@@ -110,7 +110,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
     group: 'Anywhere',
     keys: [
       ['1 · 2 · 3', 'Reflect · Do · Plan'],
-      ['T', 'Today'],
+      ['T', 'Now: today, at the current time'],
       ['← →', 'Previous / next day (week in the week view)'],
       ['W', 'Day / week view'],
       ['− · =', 'Zoom out / in (or pinch the calendar)'],
@@ -125,6 +125,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
   {
     group: 'Calendar (click an activity)',
     keys: [
+      ['⌘-click', 'Select several (or drag down the hours)'],
       ['↑ ↓', 'Move it 5 minutes'],
       ['Shift ↑ ↓', 'Shorter / longer by 5 minutes'],
       ['Space', 'Tick done / not done'],

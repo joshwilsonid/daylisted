@@ -95,6 +95,8 @@ export function useCalendar() {
   const breakDownRef = useRef<((id: string) => Promise<void>) | null>(null)
   const pendingSchedule = useRef<{ id: string; startMinutes?: number; onDate: string } | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  /** Goes up each time Now is pressed, so the calendar scrolls back to now even if it is already on today. */
+  const [todayJump, setTodayJump] = useState(0)
   /** An activity whose time just ran out: the prompt asks to add time or tick it done. */
   const [timeUpId, setTimeUpId] = useState<string | null>(null)
   const [now, setNow] = useState(() => new Date())
@@ -1028,9 +1030,10 @@ export function useCalendar() {
    * was a one-off made on the calendar and has nothing else left (no other sessions, no steps).
    */
   const linkBlockToStep = useCallback(
-    (blockId: string, stepId: string) => {
+    (blockId: string, stepId: string, made?: PlanItem) => {
       update((current) => {
-        const plan = current.plan ?? []
+        // `made` is a step being created in the same change, so one undo takes both back.
+        const plan = made ? [...(current.plan ?? []), made] : (current.plan ?? [])
         const block = current.blocks.find((entry) => entry.id === blockId)
         const step = plan.find((item) => item.id === stepId)
         if (!block || !step || block.planItemId === stepId) return current
@@ -1045,6 +1048,25 @@ export function useCalendar() {
       })
     },
     [update],
+  )
+
+  /** Name a new step in a milestone and make this calendar activity a session of it (or of the step already called that). */
+  const linkBlockToNewStep = useCallback(
+    (blockId: string, milestoneId: string, title: string) => {
+      const name = title.trim()
+      const block = data.blocks.find((entry) => entry.id === blockId)
+      if (!name || !block) return
+      const existing = childrenOf(plan, milestoneId).find(
+        (entry) => entry.title.trim().toLowerCase() === name.toLowerCase() && childrenOf(plan, entry.id).length === 0,
+      )
+      if (existing) {
+        linkBlockToStep(blockId, existing.id)
+        return
+      }
+      const step: PlanItem = { ...newPlanItem(plan, name, milestoneId, block.durationMinutes), origin: 'plan' }
+      linkBlockToStep(blockId, step.id, step)
+    },
+    [data.blocks, linkBlockToStep, plan],
   )
 
   /** Paste copied Plan activities after `afterId` (or at the end as goals); the copies end up picked. */
@@ -1533,7 +1555,11 @@ export function useCalendar() {
     data,
     date,
     setDate,
-    goToday: () => setDate(todayISO()),
+    goToday: () => {
+      setDate(todayISO())
+      setTodayJump((count) => count + 1)
+    },
+    todayJump,
     goPrev: () => setDate((current) => addDaysISO(current, -1)),
     goNext: () => setDate((current) => addDaysISO(current, 1)),
     dayBlocks,
@@ -1604,6 +1630,7 @@ export function useCalendar() {
     setGoalColor,
     setColors,
     linkBlockToStep,
+    linkBlockToNewStep,
     breakDownPlanItem,
     scheduleActivity,
     toggleBlockDone,

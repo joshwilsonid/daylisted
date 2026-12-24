@@ -1,23 +1,22 @@
-import { ZOOM_STEPS } from '../domain/types'
+import { ZOOM_PX_PER_MINUTE, ZOOM_STEPS } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 
 /** How much of the day fits on screen, in words: "Whole day", "¾ day", "8 hours", "2½ hours". */
-function zoomLabel(step: number, hoursShown: number): string {
-  const at = ZOOM_STEPS[step]
+function zoomLabel(at: (typeof ZOOM_STEPS)[number], height: number): string {
   if (at === 'whole') return 'Whole day'
   if (at === 'threeQuarters') return '¾ day'
+  const hoursShown = (height || 700) / (ZOOM_PX_PER_MINUTE[at] * 60)
   const halves = Math.max(1, Math.round(hoursShown * 2))
   const whole = Math.floor(halves / 2)
-  return `${whole || ''}${halves % 2 ? '½' : ''} hours`
+  return `${whole || ''}${halves % 2 ? '½' : ''} ${halves > 2 ? 'hours' : 'hour'}`
 }
 
 /**
- * Zoom, on the calendar itself: − shows more of the day, + shows less, bigger. The label says how
- * much of the day is on screen. Also: the − and = keys, or pinch on a trackpad.
+ * Zoom, on the calendar itself: − shows more of the day, + shows less, bigger, and the dropdown
+ * between them says how much of the day is on screen and jumps to any level. Also: the − and = keys, or pinch on a trackpad.
  */
-export function ZoomControl({ calendar, hoursShown }: { calendar: CalendarController; hoursShown: number }) {
+export function ZoomControl({ calendar, height }: { calendar: CalendarController; height: number }) {
   const step = calendar.zoomStep
-  const label = zoomLabel(step, hoursShown)
   const button =
     'grid h-9 w-9 place-items-center rounded-full text-lg leading-none text-ink hover:bg-raised-hover disabled:cursor-default disabled:text-muted/50 disabled:hover:bg-transparent'
   return (
@@ -33,8 +32,28 @@ export function ZoomControl({ calendar, hoursShown }: { calendar: CalendarContro
       >
         −
       </button>
-      <span className="min-w-[5.5rem] text-center text-sm tabular-nums text-ink" aria-live="polite" data-testid="zoom-level">
-        {label}
+      <span className="relative flex items-center rounded-full hover:bg-raised-hover">
+        <select
+          className="h-9 min-w-[7rem] cursor-pointer appearance-none rounded-full bg-transparent pr-7 pl-3 text-sm tabular-nums text-ink"
+          value={step}
+          onChange={(event) => {
+            calendar.zoomBy(Number(event.target.value) - step)
+            // Hand the keyboard back to the calendar's shortcuts.
+            event.target.blur()
+          }}
+          aria-label="Zoom level"
+          title="How much of the day to show"
+          data-testid="zoom-level"
+        >
+          {ZOOM_STEPS.map((at, index) => (
+            <option key={at} value={index} className="bg-raised text-ink">
+              {zoomLabel(at, height)}
+            </option>
+          ))}
+        </select>
+        <span aria-hidden className="pointer-events-none absolute right-3 text-[10px] text-muted">
+          ▾
+        </span>
       </span>
       <button
         type="button"

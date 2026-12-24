@@ -29,8 +29,10 @@
   --color-status-done: #ef6c4e;
   /* Dark text on the bright fills and on the light toast. */
   --color-on-light: #1f1f1f;
-  /* "Now" is amber everywhere: the time line, the clock, recording. */
+  /* Amber: recording, and overdue tasks. */
   --color-now: #f9ab00;
+  /* The current-time line and its label: white, so it shows on every goal colour. */
+  --color-now-line: #ffffff;
   /* Delete and other destructive text. */
   --color-danger: #f28b82;
   /* Older names, kept so nothing loses its colour. */

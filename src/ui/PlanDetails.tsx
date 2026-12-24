@@ -20,7 +20,7 @@ export function PlanDetails({
   itemId,
   block,
   onPick,
-  large = false,
+  onClose,
 }: {
   calendar: CalendarController
   itemId: string | null
@@ -28,8 +28,8 @@ export function PlanDetails({
   block?: TimeBlock
   /** Open another activity (a milestone or step listed here). */
   onPick: (id: string) => void
-  /** The card over the calendar: bigger text and more room. */
-  large?: boolean
+  /** The card over the calendar: more room, and a bar on top with the title and an X that stays put. */
+  onClose?: () => void
 }) {
   const { plan, today } = calendar
   const item = itemId ? plan.find((entry) => entry.id === itemId) : undefined
@@ -74,231 +74,254 @@ export function PlanDetails({
   const dayName = (date: string) => (date === today ? 'Today' : date === addDaysISO(today, 1) ? 'Tomorrow' : formatShortDate(date))
   const open = status !== 'done' && status !== 'skipped'
   const planned = !block || block.track === 'planned'
+  const titleField = (
+    <TitleField
+      key={title}
+      title={title}
+      onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }) : calendar.patchBlock(block!.id, { title: next }))}
+    />
+  )
 
   return (
-    <div className={`min-h-0 flex-1 overflow-y-auto ${large ? 'p-7' : 'p-5'}`} data-testid="plan-details" key={block?.id ?? item?.id}>
-      <TitleField
-        key={title}
-        title={title}
-        onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }) : calendar.patchBlock(block!.id, { title: next }))}
-      />
+    <div className="flex min-h-0 flex-1 flex-col" key={block?.id ?? item?.id}>
+      {onClose ? (
+        <div className="flex shrink-0 items-start gap-3 border-b border-line py-3 pr-4 pl-7" data-testid="details-card-bar">
+          {titleField}
+          <button
+            type="button"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-ink hover:bg-raised-hover"
+            onClick={onClose}
+            aria-label="Close"
+            title="Close (Enter or Esc)"
+            data-testid="details-card-close"
+          >
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </div>
+      ) : null}
+      <div className={`min-h-0 flex-1 overflow-y-auto ${onClose ? 'px-7 pt-3 pb-7' : 'p-5'}`} data-testid="plan-details">
+        {onClose ? null : titleField}
 
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span className="relative flex items-center gap-1.5 rounded-full bg-raised px-2 py-0.5 font-medium text-ink hover:bg-raised-hover">
-          {item && goalColor(plan, item.id) ? (
-            <span className="h-2.5 w-2.5 rounded-full" style={{ background: goalColor(plan, item.id) }} aria-hidden />
-          ) : null}
-          {tierName(level)}
-          {item && !block ? (
-            <>
-              <span aria-hidden className="text-[10px] opacity-60">▾</span>
-              {/* Change what it is: a goal of its own, or a milestone under its goal. */}
-              <select
-                className="absolute inset-0 cursor-pointer opacity-0"
-                aria-label="Goal, milestone or step"
-                value={level}
-                onChange={(event) => {
-                  const to = Number(event.target.value)
-                  if (to === 1) calendar.movePlanItem(item.id, null, childrenOf(plan, null).length)
-                  else if (to === 2 && root && root.id !== item.id) calendar.movePlanItem(item.id, root.id, childrenOf(plan, root.id).length)
-                }}
-                data-testid="plan-details-level"
-              >
-                <option value={1}>Goal</option>
-                <option value={2} disabled={level !== 2 && (!root || root.id === item.id || !canMove(plan, item.id, root.id))}>
-                  Milestone{level === 1 ? ' (pick a goal below)' : ''}
-                </option>
-                <option value={3} disabled={level !== 3}>
-                  Step{level !== 3 ? ' (pick a milestone below)' : ''}
-                </option>
-              </select>
-            </>
-          ) : null}
-        </span>
-        <span data-testid="plan-details-status">
-          {status === 'done' ? 'Done' : status === 'skipped' ? 'Cancelled' : status === 'in_progress' ? (block ? 'On now' : 'Under way') : 'Not done yet'}
-        </span>
-        {leaves.length > 1 || children.length ? (
-          <span className="tabular-nums">
-            · {doneLeaves}/{leaves.length} steps done
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span className="relative flex items-center gap-1.5 rounded-full bg-raised px-2 py-0.5 font-medium text-ink hover:bg-raised-hover">
+            {item && goalColor(plan, item.id) ? (
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: goalColor(plan, item.id) }} aria-hidden />
+            ) : null}
+            {tierName(level)}
+            {item && !block ? (
+              <>
+                <span aria-hidden className="text-[10px] opacity-60">▾</span>
+                {/* Change what it is: a goal of its own, or a milestone under its goal. */}
+                <select
+                  className="absolute inset-0 cursor-pointer opacity-0"
+                  aria-label="Goal, milestone or step"
+                  value={level}
+                  onChange={(event) => {
+                    const to = Number(event.target.value)
+                    if (to === 1) calendar.movePlanItem(item.id, null, childrenOf(plan, null).length)
+                    else if (to === 2 && root && root.id !== item.id) calendar.movePlanItem(item.id, root.id, childrenOf(plan, root.id).length)
+                  }}
+                  data-testid="plan-details-level"
+                >
+                  <option value={1}>Goal</option>
+                  <option value={2} disabled={level !== 2 && (!root || root.id === item.id || !canMove(plan, item.id, root.id))}>
+                    Milestone{level === 1 ? ' (pick a goal below)' : ''}
+                  </option>
+                  <option value={3} disabled={level !== 3}>
+                    Step{level !== 3 ? ' (pick a milestone below)' : ''}
+                  </option>
+                </select>
+              </>
+            ) : null}
           </span>
+          <span data-testid="plan-details-status">
+            {status === 'done' ? 'Done' : status === 'skipped' ? 'Cancelled' : status === 'in_progress' ? (block ? 'On now' : 'Under way') : 'Not done yet'}
+          </span>
+          {leaves.length > 1 || children.length ? (
+            <span className="tabular-nums">
+              · {doneLeaves}/{leaves.length} steps done
+            </span>
+          ) : null}
+        </div>
+
+        {item ? (
+          <Section label="Part of">
+            <PartOf
+              plan={plan}
+              item={item}
+              onMove={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length)}
+              onMoveToNew={(made) => calendar.moveToNewPlanItem(item.id, made)}
+              needsStep={Boolean(block)}
+              onLink={block ? (stepId) => calendar.linkBlockToStep(block.id, stepId) : undefined}
+              onLinkNew={block ? (milestoneId, title) => calendar.linkBlockToNewStep(block.id, milestoneId, title) : undefined}
+            />
+          </Section>
+        ) : path.length ? (
+          <div className="mt-2 truncate text-xs text-muted">{path.join(' › ')}</div>
         ) : null}
-      </div>
 
-      {item ? (
-        <Section label="Part of">
-          <PartOf
-            plan={plan}
-            item={item}
-            onMove={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length)}
-            onMoveToNew={(made) => calendar.moveToNewPlanItem(item.id, made)}
-            needsStep={Boolean(block)}
-            onLink={block ? (stepId) => calendar.linkBlockToStep(block.id, stepId) : undefined}
-          />
-        </Section>
-      ) : path.length ? (
-        <div className="mt-2 truncate text-xs text-muted">{path.join(' › ')}</div>
-      ) : null}
-
-      <Section label="When">
-        {/* Flat in the card, not a pop-up inside it. Taking it off the calendar is a button below. */}
-        {block ? (
-          <TimeFields
-            wide
-            date={block.date}
-            startMinutes={block.startMinutes}
-            durationMinutes={block.durationMinutes}
-            defaultDate={calendar.date}
-            onTime={(day, start) => calendar.moveBlock(block.id, { date: day, startMinutes: start })}
-            onLength={(minutes) => calendar.resizeBlock(block.id, minutes)}
-            repeat={item?.repeat?.rule ?? null}
-            onRepeat={item && children.length === 0 ? (rule) => calendar.setPlanRepeat(item.id, rule, block.date) : undefined}
-          />
-        ) : (
-          <TimeFields
-            wide
-            date={slot?.date ?? null}
-            startMinutes={slot?.startMinutes ?? null}
-            durationMinutes={children.length ? totalMinutes(plan, item!.id) : item!.durationMinutes}
-            lengthEditable={children.length === 0}
-            defaultDate={calendar.date}
-            onTime={(day, start) => calendar.setPlanItemTime(item!.id, day, start)}
-            onLength={(minutes) => calendar.editPlanItem(item!.id, { durationMinutes: minutes })}
-            repeat={item!.repeat?.rule ?? null}
-            onRepeat={children.length === 0 && slot ? (rule) => calendar.setPlanRepeat(item!.id, rule, slot.date) : undefined}
-          />
-        )}
-        {!block && slots.length > 1 ? (
-          <ul className="mt-3 space-y-0.5 text-xs text-muted">
-            {slots.slice(0, 8).map((entry) => (
-              <li key={entry.id} className="flex justify-between gap-2">
-                <span className="truncate">{entry.title}</span>
-                <span className="shrink-0 tabular-nums">
-                  {dayName(entry.date)} {shortClock(entry.startMinutes)}
-                </span>
-              </li>
-            ))}
-            {slots.length > 8 ? <li>and {slots.length - 8} more</li> : null}
-          </ul>
-        ) : null}
-      </Section>
-
-      {root ? (
-        <Section label={level === 1 ? 'Priority' : `Priority (from ${root.title})`}>
-          <select
-            className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink"
-            value={planPriority(root)}
-            onChange={(event) => calendar.setPlanPriority(item!.id, Number(event.target.value))}
-            aria-label="Priority: 1 is do first, 10 is whenever"
-            data-testid="plan-details-priority"
-          >
-            {PRIORITIES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-                {value === 1 ? ' · do first' : value === 10 ? ' · whenever' : ''}
-              </option>
-            ))}
-          </select>
-        </Section>
-      ) : null}
-
-      {item ? (
-        <Section label="Colour">
-          <ColourPicker
-            value={item.color}
-            inherited={level > 1 ? goalColor(plan, item.parentId ?? undefined) : undefined}
-            onChange={(color) => calendar.setColors([item.id], color)}
-          />
-        </Section>
-      ) : null}
-
-      {children.length ? (
-        <Section label={level === 1 ? 'Milestones' : 'Steps'}>
-          <ul className="space-y-1">
-            {children.map((child) => {
-              const childDone = planStatus(plan, blocks, child.id) === 'done'
-              return (
-                <li key={child.id}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-sm hover:bg-raised"
-                    onClick={() => onPick(child.id)}
-                  >
-                    <span className={`min-w-0 flex-1 truncate ${childDone ? 'text-muted line-through' : ''}`}>
-                      <span aria-hidden className="mr-1">
-                        {titleEmojis(child.title)}
-                      </span>
-                      {child.title}
-                    </span>
-                    <span className="shrink-0 text-xs text-muted tabular-nums">{lengthLabel(totalMinutes(plan, child.id))}</span>
-                  </button>
+        <Section label="When">
+          {/* Flat in the card, not a pop-up inside it. Taking it off the calendar is a button below. */}
+          {block ? (
+            <TimeFields
+              wide
+              date={block.date}
+              startMinutes={block.startMinutes}
+              durationMinutes={block.durationMinutes}
+              defaultDate={calendar.date}
+              onTime={(day, start) => calendar.moveBlock(block.id, { date: day, startMinutes: start })}
+              onLength={(minutes) => calendar.resizeBlock(block.id, minutes)}
+              repeat={item?.repeat?.rule ?? null}
+              onRepeat={item && children.length === 0 ? (rule) => calendar.setPlanRepeat(item.id, rule, block.date) : undefined}
+            />
+          ) : (
+            <TimeFields
+              wide
+              date={slot?.date ?? null}
+              startMinutes={slot?.startMinutes ?? null}
+              durationMinutes={children.length ? totalMinutes(plan, item!.id) : item!.durationMinutes}
+              lengthEditable={children.length === 0}
+              defaultDate={calendar.date}
+              onTime={(day, start) => calendar.setPlanItemTime(item!.id, day, start)}
+              onLength={(minutes) => calendar.editPlanItem(item!.id, { durationMinutes: minutes })}
+              repeat={item!.repeat?.rule ?? null}
+              onRepeat={children.length === 0 && slot ? (rule) => calendar.setPlanRepeat(item!.id, rule, slot.date) : undefined}
+            />
+          )}
+          {!block && slots.length > 1 ? (
+            <ul className="mt-3 space-y-0.5 text-xs text-muted">
+              {slots.slice(0, 8).map((entry) => (
+                <li key={entry.id} className="flex justify-between gap-2">
+                  <span className="truncate">{entry.title}</span>
+                  <span className="shrink-0 tabular-nums">
+                    {dayName(entry.date)} {shortClock(entry.startMinutes)}
+                  </span>
                 </li>
-              )
-            })}
-          </ul>
+              ))}
+              {slots.length > 8 ? <li>and {slots.length - 8} more</li> : null}
+            </ul>
+          ) : null}
         </Section>
-      ) : null}
 
-      {block ? (
-        <Section label="Notes">
-          <textarea
-            className="h-20 w-full resize-none rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent"
-            value={block.notes ?? ''}
-            onChange={(event) => calendar.patchBlock(block.id, { notes: event.target.value })}
-            placeholder="Anything to remember"
-            aria-label="Notes"
-            data-testid="plan-details-notes"
-          />
-        </Section>
-      ) : null}
+        {root ? (
+          <Section label={level === 1 ? 'Priority' : `Priority (from ${root.title})`}>
+            <select
+              className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink"
+              value={planPriority(root)}
+              onChange={(event) => calendar.setPlanPriority(item!.id, Number(event.target.value))}
+              aria-label="Priority: 1 is do first, 10 is whenever"
+              data-testid="plan-details-priority"
+            >
+              {PRIORITIES.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                  {value === 1 ? ' · do first' : value === 10 ? ' · whenever' : ''}
+                </option>
+              ))}
+            </select>
+          </Section>
+        ) : null}
 
-      <div className="mt-6 flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink"
-          onClick={() => (block ? calendar.setStatus(block.id, status === 'done' ? 'open' : 'done') : calendar.togglePlanDone(item!.id))}
-          data-testid="plan-details-done"
-        >
-          {status === 'done' ? 'Not done' : 'Mark done'}
-        </button>
-        {block && planned && open ? (
+        {item ? (
+          <Section label="Colour">
+            <ColourPicker
+              value={item.color}
+              inherited={level > 1 ? goalColor(plan, item.parentId ?? undefined) : undefined}
+              onChange={(color) => calendar.setColors([item.id], color)}
+            />
+          </Section>
+        ) : null}
+
+        {children.length ? (
+          <Section label={level === 1 ? 'Milestones' : 'Steps'}>
+            <ul className="space-y-1">
+              {children.map((child) => {
+                const childDone = planStatus(plan, blocks, child.id) === 'done'
+                return (
+                  <li key={child.id}>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-sm hover:bg-raised"
+                      onClick={() => onPick(child.id)}
+                    >
+                      <span className={`min-w-0 flex-1 truncate ${childDone ? 'text-muted line-through' : ''}`}>
+                        <span aria-hidden className="mr-1">
+                          {titleEmojis(child.title)}
+                        </span>
+                        {child.title}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted tabular-nums">{lengthLabel(totalMinutes(plan, child.id))}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </Section>
+        ) : null}
+
+        {block ? (
+          <Section label="Notes">
+            <textarea
+              className="h-20 w-full resize-none rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+              value={block.notes ?? ''}
+              onChange={(event) => calendar.patchBlock(block.id, { notes: event.target.value })}
+              placeholder="Anything to remember"
+              aria-label="Notes"
+              data-testid="plan-details-notes"
+            />
+          </Section>
+        ) : null}
+
+        <div className="mt-6 flex flex-wrap gap-2">
           <button
             type="button"
-            className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
-            onClick={() => calendar.notNow(block.id)}
-            title="Do it later: it moves after the next thing, and what follows moves up (L)"
-            data-testid="plan-details-not-now"
+            className="rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink"
+            onClick={() => (block ? calendar.setStatus(block.id, status === 'done' ? 'open' : 'done') : calendar.togglePlanDone(item!.id))}
+            data-testid="plan-details-done"
           >
-            Not now
+            {status === 'done' ? 'Not done' : 'Mark done'}
           </button>
-        ) : null}
-        {slot && planned && open ? (
+          {block && planned && open ? (
+            <button
+              type="button"
+              className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
+              onClick={() => calendar.notNow(block.id)}
+              title="Do it later: it moves after the next thing, and what follows moves up (L)"
+              data-testid="plan-details-not-now"
+            >
+              Not now
+            </button>
+          ) : null}
+          {slot && planned && open ? (
+            <button
+              type="button"
+              className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
+              onClick={() => (block ? calendar.unscheduleBlock(block.id) : calendar.unschedulePlanItem(item!.id))}
+            >
+              Take off calendar
+            </button>
+          ) : null}
+          {block && open ? (
+            <button
+              type="button"
+              className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
+              onClick={() => calendar.setStatus(block.id, 'skipped')}
+              data-testid="plan-details-cancel"
+            >
+              Cancel it
+            </button>
+          ) : null}
           <button
             type="button"
-            className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
-            onClick={() => (block ? calendar.unscheduleBlock(block.id) : calendar.unschedulePlanItem(item!.id))}
+            className="rounded-full border border-line px-3 py-1.5 text-sm text-danger hover:bg-raised"
+            onClick={() => (block ? calendar.deleteBlock(block.id) : calendar.deletePlanItem(item!.id))}
+            data-testid="plan-details-delete"
           >
-            Take off calendar
+            Delete
           </button>
-        ) : null}
-        {block && open ? (
-          <button
-            type="button"
-            className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"
-            onClick={() => calendar.setStatus(block.id, 'skipped')}
-            data-testid="plan-details-cancel"
-          >
-            Cancel it
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className="rounded-full border border-line px-3 py-1.5 text-sm text-danger hover:bg-raised"
-          onClick={() => (block ? calendar.deleteBlock(block.id) : calendar.deletePlanItem(item!.id))}
-          data-testid="plan-details-delete"
-        >
-          Delete
-        </button>
+        </div>
       </div>
     </div>
   )
@@ -323,22 +346,27 @@ function lengthLabel(minutes: number): string {
 function TitleField({ title, onSave }: { title: string; onSave: (title: string) => void }) {
   const [draft, setDraft] = useState(title)
   const save = () => {
-    const next = draft.trim()
+    const next = draft.replace(/\s+/g, ' ').trim()
     if (next && next !== title) onSave(next)
     else setDraft(title)
   }
   return (
-    <div className="mt-1 flex items-center gap-2 pr-20">
-      <span aria-hidden className="text-xl">
+    <div className="flex min-w-0 flex-1 items-start gap-2">
+      <span aria-hidden className="py-1 text-xl">
         {titleEmojis(draft)}
       </span>
-      <input
-        className="min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xl font-medium text-ink outline-none hover:border-line focus:border-accent"
+      {/* Grows onto more lines, so a long title is never cut off. */}
+      <textarea
+        rows={1}
+        className="field-sizing-content min-w-0 flex-1 resize-none rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xl font-medium text-ink outline-none hover:border-line focus:border-accent"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur()
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            event.currentTarget.blur()
+          }
           if (event.key === 'Escape') {
             setDraft(title)
             event.currentTarget.blur()
@@ -357,7 +385,7 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
  */
 const NEW = '__new'
 
-/** A name for a new goal or milestone: Enter makes it, Esc or leaving it empty cancels. */
+/** A name for a new goal, milestone or step: Enter makes it, Esc or leaving it empty cancels. */
 function NewName({
   what,
   placeholder,
@@ -394,6 +422,7 @@ function PartOf({
   item,
   onMove,
   onLink,
+  onLinkNew,
   onMoveToNew,
   needsStep,
 }: {
@@ -403,13 +432,15 @@ function PartOf({
   onMove: (parentId: string | null) => void
   /** Make this calendar activity a session of another step (only for something on the calendar). */
   onLink?: (stepId: string) => void
+  /** Make a new step in a milestone, and make this calendar activity a session of it. */
+  onLinkNew?: (milestoneId: string, title: string) => void
   /** Make a new goal and/or milestone, and put it there. */
   onMoveToNew: (made: { goal?: string; milestone?: string; goalId?: string }) => void
   /** On the calendar it has to stay a step, so a new goal also needs a milestone. */
   needsStep: boolean
 }) {
-  // Naming a new goal or milestone, picked from the end of its menu.
-  const [making, setMaking] = useState<'goal' | 'milestone' | null>(null)
+  // Naming a new goal, milestone or step, picked from the end of its menu.
+  const [making, setMaking] = useState<'goal' | 'milestone' | 'step' | null>(null)
   // A new goal waiting for its milestone's name (on the calendar).
   const [newGoal, setNewGoal] = useState<string | null>(null)
   const find = (id: string | null | undefined) => (id ? plan.find((entry) => entry.id === id) : undefined)
@@ -498,9 +529,10 @@ function PartOf({
         <select
           className={field}
           value={item.id}
-          disabled={!milestone || !onLink || !steps.length}
+          disabled={!milestone || !onLink}
           onChange={(event) => {
-            if (event.target.value !== item.id) onLink?.(event.target.value)
+            if (event.target.value === NEW) setMaking('step')
+            else if (event.target.value !== item.id) onLink?.(event.target.value)
           }}
           data-testid="part-of-step"
         >
@@ -510,7 +542,11 @@ function PartOf({
               {entry.title}
             </option>
           ))}
+          {milestone && onLinkNew ? <option value={NEW}>+ New step…</option> : null}
         </select>
+        {making === 'step' && milestone ? (
+          <NewName what="step" onDone={(title) => (setMaking(null), title && onLinkNew?.(milestone.id, title))} />
+        ) : null}
       </label>
     </div>
   )

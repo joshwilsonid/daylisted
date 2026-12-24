@@ -69,8 +69,9 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
           type="button"
           className="hidden rounded-full border border-line-strong px-5 py-2 text-sm font-medium text-ink hover:bg-raised sm:block"
           onClick={calendar.goToday}
+          title="Go to the current time (T)"
         >
-          Today
+          Now
         </button>
         <div className="flex items-center">
           <IconButton label={weekly ? 'Previous week' : 'Previous day'} onClick={() => step(-1)}>

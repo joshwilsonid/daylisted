@@ -4,14 +4,14 @@ import { PlanDetails } from './PlanDetails'
 
 /**
  * The one card with everything about an activity, over the calendar: opened from the calendar (that
- * slot) or from the sidebar (the activity). Only one is ever open. Done, Enter (outside a field) or Escape closes it.
+ * slot) or from the sidebar (the activity). Only one is ever open. The X, Enter (outside a field) or Escape closes it.
  */
 export function DetailsCard({ calendar }: { calendar: CalendarController }) {
   const { detailsId, setDetailsId, selected, setSelectedId, plan } = calendar
   const block = selected ?? undefined
   const itemId = block ? (block.planItemId ?? null) : detailsId
   const shown = Boolean(block) || plan.some((item) => item.id === detailsId)
-  // Focus moves into the card when it opens (or shows another activity), so Enter means Done
+  // Focus moves into the card when it opens (or shows another activity), so Enter closes it
   // rather than pressing whatever was clicked to open it.
   const dialog = useRef<HTMLDivElement>(null)
   const showing = block?.id ?? itemId
@@ -36,7 +36,7 @@ export function DetailsCard({ calendar }: { calendar: CalendarController }) {
   useEffect(() => {
     if (!shown) return
     const onKey = (event: KeyboardEvent) => {
-      // Enter (outside a field) or Escape closes it: Done.
+      // Enter (outside a field) or Escape closes it.
       if (event.key !== 'Escape' && event.key !== 'Enter') return
       if (event.isComposing) return
       // First the time card closes or the field is left; only then the card itself.
@@ -65,15 +65,6 @@ export function DetailsCard({ calendar }: { calendar: CalendarController }) {
         className="relative flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-line bg-paper shadow-2xl outline-none"
         data-testid="details-card"
       >
-        <button
-          type="button"
-          className="absolute top-5 right-5 z-10 rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90"
-          onClick={close}
-          title="Done (Enter or Esc)"
-          data-testid="details-card-close"
-        >
-          Done
-        </button>
         <PlanDetails
           calendar={calendar}
           itemId={itemId}
@@ -82,7 +73,7 @@ export function DetailsCard({ calendar }: { calendar: CalendarController }) {
             setSelectedId(null)
             setDetailsId(id)
           }}
-          large
+          onClose={close}
         />
       </div>
     </div>

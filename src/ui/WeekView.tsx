@@ -29,6 +29,14 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
     // Only when the week changes, not every minute.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monday])
+  // The Now button (or T) brings the current time to the middle.
+  useEffect(() => {
+    const node = scrollRef.current
+    if (!node || calendar.todayJump === 0) return
+    node.scrollTo({ top: (calendar.currentMinutes - earliest) * PX_PER_MINUTE - node.clientHeight / 2, behavior: 'smooth' })
+    // Only when Now is pressed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendar.todayJump])
 
   const minutesAt = (event: DragEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -128,7 +136,7 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
               ) : null}
               {iso === calendar.today && calendar.currentMinutes >= earliest ? (
                 <div
-                  className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-now"
+                  className="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-now-line shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
                   style={{ top: (calendar.currentMinutes - earliest) * PX_PER_MINUTE }}
                   aria-hidden
                 />
