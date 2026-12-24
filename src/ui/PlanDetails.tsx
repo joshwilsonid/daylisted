@@ -358,7 +358,18 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
 const NEW = '__new'
 
 /** A name for a new goal or milestone: Enter makes it, Esc or leaving it empty cancels. */
-function NewName({ what, placeholder, onDone }: { what: string; placeholder?: string; onDone: (title: string) => void }) {
+function NewName({
+  what,
+  placeholder,
+  onDone,
+  onCancel,
+}: {
+  what: string
+  placeholder?: string
+  onDone: (title: string) => void
+  /** Esc, where an empty name means something else (otherwise Esc is the same as empty). */
+  onCancel?: () => void
+}) {
   const [title, setTitle] = useState('')
   return (
     <input
@@ -370,7 +381,7 @@ function NewName({ what, placeholder, onDone }: { what: string; placeholder?: st
       onKeyDown={(event) => {
         event.stopPropagation()
         if (event.key === 'Enter') onDone(title.trim())
-        if (event.key === 'Escape') onDone('')
+        if (event.key === 'Escape') (onCancel ?? (() => onDone('')))()
       }}
       onBlur={() => onDone(title.trim())}
       data-testid={`part-of-new-${what}`}
@@ -473,6 +484,7 @@ function PartOf({
           <NewName
             what="milestone"
             placeholder={`A milestone in “${newGoal}”, then Enter`}
+            onCancel={() => setNewGoal(null)}
             onDone={(title) => {
               setNewGoal(null)
               // Without a milestone name, the goal's own name is used.
