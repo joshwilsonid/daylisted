@@ -1,3 +1,4 @@
+import { TimeUpPrompt } from './ui/TimeUpPrompt'
 import { useEffect, useState } from 'react'
 import { useCalendar } from './state/useCalendar'
 import { AgentBar } from './ui/AgentBar'
@@ -204,6 +205,7 @@ export default function App() {
           </div>
         </div>
       ) : null}
+      <TimeUpPrompt calendar={calendar} raised={noSidebar} />
       {calendar.toast ? (
         <div
           className={`fixed ${noSidebar ? 'bottom-32' : 'bottom-6'} left-1/2 z-[70] flex -translate-x-1/2 items-center rounded-lg bg-ink px-4 py-3 text-sm text-on-light shadow-2xl`}

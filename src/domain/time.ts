@@ -135,3 +135,11 @@ export function weekStart(iso: string): string {
   const day = parseISODate(iso).getDay()
   return addDaysISO(iso, -((day + 6) % 7))
 }
+
+/** A length as 25m, 1h or 1h 30m. */
+export function formatLength(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${hours}h ${rest}m` : `${hours}h`
+}

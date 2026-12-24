@@ -95,6 +95,8 @@ export function useCalendar() {
   const breakDownRef = useRef<((id: string) => Promise<void>) | null>(null)
   const pendingSchedule = useRef<{ id: string; startMinutes?: number; onDate: string } | null>(null)
   const [toast, setToast] = useState<ToastMessage | null>(null)
+  /** An activity whose time just ran out: the prompt asks to add time or tick it done. */
+  const [timeUpId, setTimeUpId] = useState<string | null>(null)
   const [now, setNow] = useState(() => new Date())
   const [hostedModels, setHostedModels] = useState<HostedModelOption[]>([])
   const [modelChoice, setModelChoiceState] = useState<ModelChoice>('local')
@@ -193,9 +195,10 @@ export function useCalendar() {
       setData((current) => syncUniversal({ ...current, blocks: extendOverruns(current.blocks, at).blocks }))
       const fresh = extended.find((block) => !toldOverrun.current.has(block.id))
       if (fresh) {
+        // Ask: more time, or done? (Until answered it keeps growing 5 minutes at a time.)
         toldOverrun.current.add(fresh.id)
-        setToast({ id: Date.now(), text: `“${fresh.title}” is running over: added 5 min. It keeps going until you tick it.` })
-        if (remind) new Notification(`Running over: ${fresh.title}`, { body: 'Added 5 minutes. Tick it when you’re done.', tag: `${fresh.id}-over` })
+        setTimeUpId(fresh.id)
+        if (remind) new Notification(`Time’s up: ${fresh.title}`, { body: 'Add more time, or tick it done.', tag: `${fresh.id}-over` })
       }
     }
     const first = window.setTimeout(tick, 500)
@@ -836,6 +839,22 @@ export function useCalendar() {
    * Tick or untick a planned block. Ticking marks it done (red). Ticking one the clock is inside
    * means it finished early: it is cut off at now, and the top Unscheduled item starts next.
    */
+  /** More time for an activity: its planned end (before running over) moves on by `minutes`. */
+  const addTime = useCallback(
+    (id: string, minutes: number) => {
+      const block = data.blocks.find((item) => item.id === id)
+      if (!block) return
+      // From its planned end, or from now if that has passed (so +5 always means 5 more from here).
+      const plannedEnd = block.startMinutes + block.durationMinutes - (block.overrunMinutes ?? 0)
+      const fromNow = block.date === today ? Math.ceil(currentMinutes / MIN_DURATION) * MIN_DURATION : 0
+      const end = Math.min(24 * 60, Math.max(plannedEnd, fromNow) + minutes)
+      resizeBlock(id, end - block.startMinutes)
+      setTimeUpId(null)
+      showToast(`“${block.title}” now runs until ${shortClock(end)}.`)
+    },
+    [currentMinutes, data.blocks, resizeBlock, showToast, today],
+  )
+
   const toggleBlockDone = useCallback(
     (id: string) => {
       const block = data.blocks.find((item) => item.id === id)
@@ -1004,6 +1023,30 @@ export function useCalendar() {
   )
   const deletePlanItem = useCallback((id: string) => deletePlanItems([id]), [deletePlanItems])
 
+  /**
+   * Make a calendar activity a session of another Plan step. What it was linked to before goes if it
+   * was a one-off made on the calendar and has nothing else left (no other sessions, no steps).
+   */
+  const linkBlockToStep = useCallback(
+    (blockId: string, stepId: string) => {
+      update((current) => {
+        const plan = current.plan ?? []
+        const block = current.blocks.find((entry) => entry.id === blockId)
+        const step = plan.find((item) => item.id === stepId)
+        if (!block || !step || block.planItemId === stepId) return current
+        const blocks = current.blocks.map((entry) => (entry.id === blockId ? touchBlock(entry, { planItemId: stepId, title: step.title }) : entry))
+        const old = plan.find((item) => item.id === block.planItemId)
+        const orphan =
+          old &&
+          old.origin === 'calendar' &&
+          !blocks.some((entry) => entry.planItemId === old.id) &&
+          !plan.some((item) => item.parentId === old.id)
+        return { ...current, blocks, plan: orphan ? plan.filter((item) => item.id !== old.id) : plan }
+      })
+    },
+    [update],
+  )
+
   /** Paste copied Plan activities after `afterId` (or at the end as goals); the copies end up picked. */
   const pastePlanClip = useCallback(
     (clip: Extract<Clip, { kind: 'plan' }>, afterId: string | null, verb = 'Pasted') => {
@@ -1075,6 +1118,37 @@ export function useCalendar() {
         return
       }
       update((current) => ({ ...current, plan: moveItem(current.plan ?? [], id, parentId, index) }))
+    },
+    [plan, showToast, update],
+  )
+
+  /**
+   * Make a new goal and/or milestone and put this item under it, in one change: a new goal (with a
+   * new milestone inside, when given), or a new milestone under an existing goal.
+   */
+  const moveToNewPlanItem = useCallback(
+    (id: string, made: { goal?: string; milestone?: string; goalId?: string }) => {
+      const goalTitle = made.goal?.trim()
+      const milestoneTitle = made.milestone?.trim()
+      let items = plan
+      const add = (title: string, parentId: string | null) => {
+        const entry: PlanItem = { ...newPlanItem(items, title, parentId), origin: 'plan', order: childrenOf(items, parentId).length }
+        if (parentId === null) entry.priority = DEFAULT_PRIORITY
+        items = [...items, entry]
+        return entry
+      }
+      let parentId = made.goalId ?? null
+      if (goalTitle) parentId = add(goalTitle, null).id
+      if (milestoneTitle && parentId) parentId = add(milestoneTitle, parentId).id
+      if (!parentId) return
+      if (!canMove(items, id, parentId)) {
+        showToast('That would go deeper than level 3.')
+        return
+      }
+      const fresh = items.filter((entry) => !plan.includes(entry))
+      const target = parentId
+      update((current) => ({ ...current, plan: moveItem([...(current.plan ?? []), ...fresh], id, target, 0) }))
+      showToast(`Made ${[goalTitle && `goal “${goalTitle}”`, milestoneTitle && `milestone “${milestoneTitle}”`].filter(Boolean).join(' and ')}.`)
     },
     [plan, showToast, update],
   )
@@ -1471,6 +1545,10 @@ export function useCalendar() {
     today,
     currentMinutes,
     toast,
+    moveToNewPlanItem,
+    timeUpId,
+    dismissTimeUp: () => setTimeUpId(null),
+    addTime,
     provider,
     hostedModels,
     modelChoice,
@@ -1525,6 +1603,7 @@ export function useCalendar() {
     setPlanRepeat,
     setGoalColor,
     setColors,
+    linkBlockToStep,
     breakDownPlanItem,
     scheduleActivity,
     toggleBlockDone,

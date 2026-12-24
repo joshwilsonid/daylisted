@@ -1,7 +1,9 @@
 import type { CSSProperties } from 'react'
 
-/** Activities with no goal colour: a neutral grey, so goal colours stand out. */
-const NEUTRAL_FILL = '#3a3a3a'
+/** Activities with no colour of their own or from their goal: a calm blue. Grey means done. */
+const DEFAULT_FILL = '#7986cb'
+/** Done activities: greyed out, whatever their colour. */
+const DONE_FILL = '#3a3a3a'
 
 function luminance(hex: string): number {
   const value = hex.replace('#', '')
@@ -22,10 +24,11 @@ export function inkOn(hex: string): string {
 }
 
 /**
- * The fill of an activity on the calendar: its goal's colour (neutral grey without one), with
- * readable text. Status is shown by marks on top (tick, amber outline, stripes), not the fill.
+ * The fill of an activity on the calendar: its goal's colour (a default blue without one), or grey
+ * once it is done, with readable text. Now and missed are marked on top (amber outline, stripes).
  */
-export function activityFill(goal: string | undefined): CSSProperties {
-  const background = goal ?? NEUTRAL_FILL
+export function activityFill(goal: string | undefined, done = false): CSSProperties {
+  if (done) return { background: DONE_FILL, color: '#b5b5b5' }
+  const background = goal ?? DEFAULT_FILL
   return { background, color: inkOn(background) }
 }

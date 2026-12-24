@@ -114,3 +114,26 @@ describe('goal and milestone are not kept in notes', () => {
     expect(syncUniversal(synced)).toBe(synced)
   })
 })
+
+describe('touching activities with the same name', () => {
+  const at = (title: string, planItemId: string, start: number, minutes: number, status: 'open' | 'done' = 'open') =>
+    createBlock({ date: '2026-12-22', track: 'planned', title, startMinutes: start, durationMinutes: minutes, status, planItemId, exact: true }, now)
+
+  it('snap into one, and an emptied twin leaves the Plan', () => {
+    const plan = [
+      item('Work', null, 0),
+      item('App', 'Work', 0),
+      item('Outline', 'App', 0, { title: 'Outline' }),
+      item('Outline twin', 'App', 1, { title: 'Outline' }),
+    ]
+    const synced = syncUniversal({ ...base(), plan, blocks: [at('Outline', 'Outline', 600, 90), at('Outline', 'Outline twin', 690, 30)] })
+    expect(synced.blocks.map((block) => [block.startMinutes, block.durationMinutes, block.planItemId])).toEqual([[600, 120, 'Outline']])
+    expect(synced.plan?.map((entry) => entry.id)).toEqual(['Work', 'App', 'Outline'])
+  })
+
+  it('keep done and not-done apart, and leave gaps alone', () => {
+    const plan = [item('A', null, 0, { title: 'Outline' })]
+    const blocks = [at('Outline', 'A', 600, 60, 'done'), at('Outline', 'A', 660, 30), at('Outline', 'A', 700, 30)]
+    expect(syncUniversal({ ...base(), plan, blocks }).blocks).toHaveLength(3)
+  })
+})

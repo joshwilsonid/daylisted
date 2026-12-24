@@ -1,6 +1,6 @@
 import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { titleEmojis } from '../domain/emoji'
-import { addDaysISO, parseISODate, todayISO } from '../domain/time'
+import { addDaysISO, parseISODate, shortClock, todayISO } from '../domain/time'
 import { leavesOf, levelOf, totalMinutes } from '../domain/plan'
 import { DEFAULT_PRIORITY, PRIORITIES } from '../domain/priority'
 import { goalColor, isOnCalendar, planPriority, rootOf, unscheduledChildren } from '../domain/universal'
@@ -10,6 +10,7 @@ import type { CalendarController } from '../state/useCalendar'
 import { ACTIVITY_MIME, activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
 import { TimeEditor } from './TimeEditor'
+import { activityFill } from './goalFill'
 import { TIER_INDENT, tierName, tierRowClass } from './tierStyle'
 import { ChevronIcon } from './HeaderBar'
 
@@ -98,12 +99,70 @@ export function Sidebar({ calendar, onPickDate, footer }: SidebarProps) {
       <div className="timeline-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-4">
         <MiniMonth selected={calendar.date} today={calendar.today} onPick={onPickDate} />
 
+        <NowAndNext calendar={calendar} onPickDate={onPickDate} />
+
         <TaskLists calendar={calendar} onPickDate={onPickDate} />
       </div>
       {footer ? <div className="shrink-0 px-3 pb-3">{footer}</div> : null}
     </aside>
   )
 }
+
+/** What's on now (in colour, with time left) and what comes after it today. */
+function NowAndNext({ calendar, onPickDate }: { calendar: CalendarController; onPickDate: (iso: string) => void }) {
+  const minute = calendar.currentMinutes
+  const today = calendar.data.blocks
+    .filter((block) => block.date === calendar.today && block.status !== 'skipped')
+    .sort((a, b) => a.startMinutes - b.startMinutes)
+  const now = today.filter((block) => block.startMinutes <= minute && minute < block.startMinutes + block.durationMinutes)
+  const next = today.filter((block) => block.startMinutes > minute && block.track === 'planned' && block.status === 'open').slice(0, 3)
+  if (now.length === 0 && next.length === 0) return null
+  const open = (block: TimeBlock) => {
+    if (calendar.date !== block.date) onPickDate(block.date)
+    calendar.setSelectedId(block.id)
+  }
+  const row = (block: TimeBlock, current: boolean) => {
+    const goal = goalColor(calendar.plan, block.planItemId)
+    const end = block.startMinutes + block.durationMinutes
+    return (
+      <li key={block.id}>
+        <button
+          type="button"
+          className={`flex w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm hover:brightness-110 ${current ? 'py-2' : 'py-1.5'}`}
+          style={current ? activityFill(goal) : undefined}
+          onClick={() => open(block)}
+          data-testid={current ? 'now-item' : 'next-item'}
+        >
+          {current ? null : <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: goal ?? DEFAULT_DOT }} />}
+          <span className="min-w-0 flex-1 truncate font-medium">
+            {titleEmojis(block.title)} {block.title}
+          </span>
+          <span className={`shrink-0 text-xs tabular-nums ${current ? 'opacity-80' : 'text-muted'}`}>
+            {current ? `${end - minute} min left` : shortClock(block.startMinutes)}
+          </span>
+        </button>
+      </li>
+    )
+  }
+  return (
+    <section className="mt-4 space-y-3" data-testid="now-and-next">
+      {now.length > 0 ? (
+        <div>
+          <h3 className="mb-1 px-1 text-xs font-medium tracking-wide text-muted uppercase">Now</h3>
+          <ul className="space-y-1">{now.map((block) => row(block, true))}</ul>
+        </div>
+      ) : null}
+      {next.length > 0 ? (
+        <div>
+          <h3 className="mb-1 px-1 text-xs font-medium tracking-wide text-muted uppercase">Up next</h3>
+          <ul className="space-y-0.5">{next.map((block) => row(block, false))}</ul>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+const DEFAULT_DOT = '#7986cb'
 
 type ListTab = 'unscheduled' | 'scheduled'
 type ScheduledRange = 'today' | 'week' | 'month'

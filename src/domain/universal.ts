@@ -1,4 +1,4 @@
-import { mergeTouching } from './makeRoom'
+import { mergeTouchingLinks } from './makeRoom'
 import { fillRepeats } from './repeat'
 import { childrenOf, leavesOf, levelOf, planStatus } from './plan'
 import { clampPriority, DEFAULT_PRIORITY, priorityOf } from './priority'
@@ -17,9 +17,27 @@ import { MAX_PLAN_LEVEL, type AppData, type PlanItem, type TimeBlock } from './t
  */
 export function syncUniversal(data: AppData): AppData {
   let plan = data.plan ?? []
-  // Pieces of one activity that touch join back up.
-  let blocks = mergeTouching(data.blocks)
+  // Touching activities with the same name join up into one.
+  const merged = mergeTouchingLinks(data.blocks)
+  let blocks = merged.blocks
   let changed = blocks !== data.blocks
+  // A Plan item whose only activity joined another one's (a duplicate's twin, say) goes too, if it is
+  // an empty copy: same name and place, no steps and nothing else on the calendar.
+  for (const [goneId, keptId] of merged.absorbed) {
+    const gone = plan.find((item) => item.id === goneId)
+    const kept = plan.find((item) => item.id === keptId)
+    if (
+      gone &&
+      kept &&
+      gone.parentId === kept.parentId &&
+      gone.title.trim().toLowerCase() === kept.title.trim().toLowerCase() &&
+      !plan.some((item) => item.parentId === gone.id) &&
+      !blocks.some((block) => block.planItemId === gone.id)
+    ) {
+      plan = plan.filter((item) => item.id !== gone.id)
+      changed = true
+    }
+  }
   const nextOrder = () => childrenOf(plan, null).length
 
   // 1. The old Unscheduled list becomes level 1 Plan items (or sets the priority of the one it came from).

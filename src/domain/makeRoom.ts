@@ -153,33 +153,47 @@ export function resolveOverlaps(blocks: TimeBlock[], now = new Date()): TimeBloc
   return current
 }
 
+/** Names match ignoring case and spacing at the ends. */
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
 /**
- * Pieces of the same activity that end up touching (after a break between them is removed, say)
- * join back into one.
+ * Activities that touch, with the same name, day and status, snap into one: pieces of one activity
+ * (after a break between them is removed, say), or a duplicate placed straight after its original.
+ * Done and not-done stay apart (finishing early keeps the done part separate from the rest).
  */
 export function mergeTouching(blocks: TimeBlock[]): TimeBlock[] {
+  return mergeTouchingLinks(blocks).blocks
+}
+
+/**
+ * As mergeTouching, also saying which Plan item each absorbed activity belonged to and which one it
+ * joined (when they differ), so a duplicate's now-empty twin in the Plan can go.
+ */
+export function mergeTouchingLinks(blocks: TimeBlock[]): { blocks: TimeBlock[]; absorbed: Map<string, string> } {
   const sorted = [...blocks].sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
   const gone = new Set<string>()
   const grown = new Map<string, TimeBlock>()
+  const absorbed = new Map<string, string>()
   let previous: TimeBlock | null = null
   for (const block of sorted) {
     const last: TimeBlock | null = previous ? (grown.get(previous.id) ?? previous) : null
     if (
       last &&
       block.planItemId &&
-      last.planItemId === block.planItemId &&
+      last.planItemId &&
       last.date === block.date &&
       last.track === block.track &&
       last.status === block.status &&
-      last.title === block.title &&
+      sameName(last.title, block.title) &&
       last.startMinutes + last.durationMinutes === block.startMinutes
     ) {
       grown.set(last.id, { ...last, durationMinutes: last.durationMinutes + block.durationMinutes })
       gone.add(block.id)
+      if (block.planItemId && last.planItemId && block.planItemId !== last.planItemId) absorbed.set(block.planItemId, last.planItemId)
       continue
     }
     previous = block
   }
-  if (gone.size === 0) return blocks
-  return blocks.filter((block) => !gone.has(block.id)).map((block) => grown.get(block.id) ?? block)
+  if (gone.size === 0) return { blocks, absorbed }
+  return { blocks: blocks.filter((block) => !gone.has(block.id)).map((block) => grown.get(block.id) ?? block), absorbed }
 }

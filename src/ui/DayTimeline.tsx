@@ -662,6 +662,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
                   onMoveStart={(event) => startDrag(block.id, 'move', event)}
                   onResizeStart={(event) => startDrag(block.id, 'resize', event)}
                   onToggleDone={() => calendar.toggleBlockDone(block.id)}
+                  onCancel={() => calendar.setStatus(block.id, 'skipped')}
                 />
               )
             })}

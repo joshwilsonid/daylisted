@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MONDAY_FIRST, WEEKDAY_LABELS, type Recurrence } from '../domain/tasks'
-import { addDaysISO, formatShortDate, minutesToTimeInput, parseISODate, shortClock, timeInputToMinutes } from '../domain/time'
+import { addDaysISO, formatShortDate, minutesToTimeInput, parseISODate, shortClock, timeInputToMinutes, formatLength } from '../domain/time'
 import { DateField } from './DateField'
 
 const LENGTHS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240]
@@ -32,12 +32,6 @@ interface TimeEditorProps extends TimeFieldsProps {
   testId?: string
 }
 
-function formatLength(minutes: number): string {
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  const rest = minutes % 60
-  return rest ? `${hours}h ${rest}m` : `${hours}h`
-}
 
 const field = 'mt-1 w-full rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink'
 

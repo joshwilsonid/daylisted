@@ -1,7 +1,7 @@
 import type { CSSProperties, PointerEvent } from 'react'
 import { titleEmojis } from '../domain/emoji'
 import type { TaskOnDate } from '../domain/tasks'
-import { shortClock, shortRange } from '../domain/time'
+import { formatLength, shortClock, shortRange } from '../domain/time'
 import type { TimeBlock } from '../domain/types'
 import { activityFill } from './goalFill'
 
@@ -26,6 +26,8 @@ interface BlockCardProps {
   onMoveStart: (event: PointerEvent<HTMLDivElement>) => void
   onResizeStart: (event: PointerEvent<HTMLButtonElement>) => void
   onToggleDone?: () => void
+  /** Cancel it (shown with Done on anything not yet done). */
+  onCancel?: () => void
 }
 
 export function BlockCard({
@@ -44,6 +46,7 @@ export function BlockCard({
   onMoveStart,
   onResizeStart,
   onToggleDone,
+  onCancel,
 }: BlockCardProps) {
   const planned = block.track === 'planned'
   const done = block.status === 'done'
@@ -54,8 +57,6 @@ export function BlockCard({
   // Name the status on the card unless it is the usual one for its track.
   const statusNote = skipped
     ? 'cancelled'
-    : missed
-      ? 'missed'
     : happeningNow && block.status === 'open'
       ? 'now'
       : inProgress
@@ -68,27 +69,55 @@ export function BlockCard({
   // Tall enough for its goal and milestone on a line of their own, above the title.
   const parentsLine = Boolean(parents) && boxHeight >= 60
 
-  // The fill is its goal's colour. Status is marked on top: done is ticked and faded, now has an
-  // amber outline, missed is striped, cancelled is faint, dashed and struck through.
+  // The fill is its goal's colour. Status is marked on top: done is ticked and grey, now has an
+  // amber outline, cancelled is faint, dashed and struck through.
   const tone = skipped
     ? 'border-dashed border-line-strong bg-surface text-muted'
     : inProgress
       ? 'border-status-doing ring-2 ring-status-doing ring-inset'
       : 'border-surface'
-  const fill: CSSProperties = skipped
-    ? {}
-    : {
-        ...activityFill(goal),
-        ...(missed
-          ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(0,0,0,0.28) 0 6px, transparent 6px 12px)' }
-          : {}),
-      }
+  // Only finished things go grey: one ticked early keeps its colour while its time is still running.
+  const fill: CSSProperties = skipped ? {} : activityFill(goal, done && !happeningNow)
+  // Every activity has buttons to settle it: Done and Cancel, or Not done once ticked (none once cancelled).
+  const settle = !skipped && Boolean(onToggleDone)
+  const pill = 'shrink-0 rounded-full bg-black/25 px-2 text-[11px] leading-[18px] font-medium hover:bg-black/40'
+  const stop = (event: PointerEvent<HTMLElement>) => event.stopPropagation()
+  const actions = settle ? (
+    <div className={`z-10 flex shrink-0 items-center gap-1 ${oneLine ? 'ml-auto pl-2' : 'absolute top-1 right-1.5'}`} data-testid="block-settle">
+      <button
+        type="button"
+        className={pill}
+        onPointerDown={stop}
+        onClick={(event) => {
+          event.stopPropagation()
+          onToggleDone?.()
+        }}
+        data-testid="block-done-toggle"
+      >
+        {done ? 'Not done' : 'Done'}
+      </button>
+      {!done && onCancel ? (
+        <button
+          type="button"
+          className={pill}
+          onPointerDown={stop}
+          onClick={(event) => {
+            event.stopPropagation()
+            onCancel()
+          }}
+          data-testid="block-cancel"
+        >
+          Cancel
+        </button>
+      ) : null}
+    </div>
+  ) : null
 
   return (
     <div
       className={`block-card absolute box-border cursor-pointer overflow-hidden rounded-md px-2 text-left ${
         skipped ? 'border-[1.5px]' : 'border'
-      } ${oneLine ? 'flex items-center py-0' : 'py-1'} ${tone} ${skipped ? 'opacity-70' : done ? 'opacity-55' : ''} ${
+      } ${oneLine ? 'flex items-center py-0' : 'py-1'} ${tone} ${skipped ? 'opacity-70' : ''} ${
         selected ? 'outline-2 outline-accent' : ''
       }`}
       data-status={block.status}
@@ -136,16 +165,18 @@ export function BlockCard({
           {block.title}
           {oneLine ? (
             <span className={`font-normal ${skipped ? '' : 'opacity-90'}`}>
-              , {shortClock(block.startMinutes)}
+              , {shortClock(block.startMinutes)} · {formatLength(block.durationMinutes)}
               {statusNote ? ` · ${statusNote}` : ''}
               {parents ? ` · ${parents}` : ''}
             </span>
           ) : null}
         </div>
+        {oneLine ? actions : null}
       </div>
+      {oneLine ? null : actions}
       {!oneLine ? (
         <div className={`truncate text-xs leading-4 ${skipped ? 'line-through' : 'opacity-90'}`}>
-          {shortRange(block.startMinutes, block.durationMinutes)}
+          {shortRange(block.startMinutes, block.durationMinutes)} · {formatLength(block.durationMinutes)}
           {statusNote ? ` · ${statusNote}` : ''}
           {block.track === 'actual' && !block.plannedBlockId ? ' · unplanned' : ''}
           {parents && !parentsLine ? ` · ${parents}` : ''}
@@ -169,15 +200,13 @@ interface TaskChipProps {
   onOpen: () => void
 }
 
-/** A task on the calendar: neutral grey with a round checkbox; ticked and faded once done. */
+/** A task on the calendar: the default colour with a round checkbox; ticked and grey once done. */
 export function TaskChip({ entry, style, className = '', onToggle, onOpen }: TaskChipProps) {
   const { task, done, actionable } = entry
   return (
     <div
-      className={`flex items-center gap-1.5 overflow-hidden rounded-md border px-2 text-[13px] leading-5 ${
-        done ? 'opacity-55' : ''
-      } border-surface ${className}`}
-      style={{ ...activityFill(undefined), ...style }}
+      className={`flex items-center gap-1.5 overflow-hidden rounded-md border border-surface px-2 text-[13px] leading-5 ${className}`}
+      style={{ ...activityFill(undefined, done), ...style }}
       onClick={(event) => {
         event.stopPropagation()
         onOpen()

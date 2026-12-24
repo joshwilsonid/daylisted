@@ -4,7 +4,7 @@ import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, subtr
 import { PRIORITIES } from '../domain/priority'
 import { addDaysISO, formatShortDate, shortClock } from '../domain/time'
 import type { PlanItem, TimeBlock } from '../domain/types'
-import { goalColor, isOnCalendar, planPriority, rootOf } from '../domain/universal'
+import { goalColor, planPriority, rootOf } from '../domain/universal'
 import { ColourPicker } from './ColourPicker'
 import type { CalendarController } from '../state/useCalendar'
 import { TimeFields } from './TimeEditor'
@@ -84,11 +84,36 @@ export function PlanDetails({
       />
 
       <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span className="flex items-center gap-1.5 rounded-full bg-raised px-2 py-0.5 font-medium text-ink">
+        <span className="relative flex items-center gap-1.5 rounded-full bg-raised px-2 py-0.5 font-medium text-ink hover:bg-raised-hover">
           {item && goalColor(plan, item.id) ? (
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: goalColor(plan, item.id) }} aria-hidden />
           ) : null}
           {tierName(level)}
+          {item && !block ? (
+            <>
+              <span aria-hidden className="text-[10px] opacity-60">▾</span>
+              {/* Change what it is: a goal of its own, or a milestone under its goal. */}
+              <select
+                className="absolute inset-0 cursor-pointer opacity-0"
+                aria-label="Goal, milestone or step"
+                value={level}
+                onChange={(event) => {
+                  const to = Number(event.target.value)
+                  if (to === 1) calendar.movePlanItem(item.id, null, childrenOf(plan, null).length)
+                  else if (to === 2 && root && root.id !== item.id) calendar.movePlanItem(item.id, root.id, childrenOf(plan, root.id).length)
+                }}
+                data-testid="plan-details-level"
+              >
+                <option value={1}>Goal</option>
+                <option value={2} disabled={level !== 2 && (!root || root.id === item.id || !canMove(plan, item.id, root.id))}>
+                  Milestone{level === 1 ? ' (pick a goal below)' : ''}
+                </option>
+                <option value={3} disabled={level !== 3}>
+                  Step{level !== 3 ? ' (pick a milestone below)' : ''}
+                </option>
+              </select>
+            </>
+          ) : null}
         </span>
         <span data-testid="plan-details-status">
           {status === 'done' ? 'Done' : status === 'skipped' ? 'Cancelled' : status === 'in_progress' ? (block ? 'On now' : 'Under way') : 'Not done yet'}
@@ -104,9 +129,11 @@ export function PlanDetails({
         <Section label="Part of">
           <PartOf
             plan={plan}
-            blocks={blocks}
             item={item}
-            onChange={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length)}
+            onMove={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length)}
+            onMoveToNew={(made) => calendar.moveToNewPlanItem(item.id, made)}
+            needsStep={Boolean(block)}
+            onLink={block ? (stepId) => calendar.linkBlockToStep(block.id, stepId) : undefined}
           />
         </Section>
       ) : path.length ? (
@@ -328,49 +355,151 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
  * The goal or milestone it belongs to, as a menu in Plan order. Choosing another moves it there
  * (at the end); only places it can go without passing level 3 are offered.
  */
+const NEW = '__new'
+
+/** A name for a new goal or milestone: Enter makes it, Esc or leaving it empty cancels. */
+function NewName({ what, placeholder, onDone }: { what: string; placeholder?: string; onDone: (title: string) => void }) {
+  const [title, setTitle] = useState('')
+  return (
+    <input
+      autoFocus
+      className="mt-1 w-full rounded-lg border border-accent bg-surface px-2 py-1.5 text-sm text-ink"
+      placeholder={placeholder ?? `Name the new ${what}, then Enter`}
+      value={title}
+      onChange={(event) => setTitle(event.target.value)}
+      onKeyDown={(event) => {
+        event.stopPropagation()
+        if (event.key === 'Enter') onDone(title.trim())
+        if (event.key === 'Escape') onDone('')
+      }}
+      onBlur={() => onDone(title.trim())}
+      data-testid={`part-of-new-${what}`}
+    />
+  )
+}
+
 function PartOf({
   plan,
-  blocks,
   item,
-  onChange,
+  onMove,
+  onLink,
+  onMoveToNew,
+  needsStep,
 }: {
   plan: PlanItem[]
-  blocks: TimeBlock[]
   item: PlanItem
-  onChange: (parentId: string | null) => void
+  /** Put it under another goal or milestone (null: a goal of its own). */
+  onMove: (parentId: string | null) => void
+  /** Make this calendar activity a session of another step (only for something on the calendar). */
+  onLink?: (stepId: string) => void
+  /** Make a new goal and/or milestone, and put it there. */
+  onMoveToNew: (made: { goal?: string; milestone?: string; goalId?: string }) => void
+  /** On the calendar it has to stay a step, so a new goal also needs a milestone. */
+  needsStep: boolean
 }) {
+  // Naming a new goal or milestone, picked from the end of its menu.
+  const [making, setMaking] = useState<'goal' | 'milestone' | null>(null)
+  // A new goal waiting for its milestone's name (on the calendar).
+  const [newGoal, setNewGoal] = useState<string | null>(null)
+  const find = (id: string | null | undefined) => (id ? plan.find((entry) => entry.id === id) : undefined)
+  const parent = find(item.parentId)
+  const grand = find(parent?.parentId)
+  // Where it sits: its goal and milestone (a step's parent and grandparent; a milestone's goal).
+  const goal = grand ?? parent
+  const milestone = grand ? parent : undefined
   const inside = new Set(subtreeIds(plan, item.id))
   // Finished ones are left out unless it is already in one; it can't go inside itself.
-  const open = (entry: PlanItem) => !inside.has(entry.id) && (!entry.done || entry.id === item.parentId)
-  const tops = childrenOf(plan, null).filter(open)
-  const goals = tops.filter((entry) => childrenOf(plan, entry.id).length > 0)
-  // Single activities with no steps and no time yet: the Unscheduled list.
-  const unscheduled = tops.filter((entry) => childrenOf(plan, entry.id).length === 0 && (!isOnCalendar(blocks, entry.id) || entry.id === item.parentId))
-  const milestones = tops.flatMap((goal) => childrenOf(plan, goal.id).filter(open).map((entry) => ({ entry, goal })))
-  // Three levels at most: places it can't go stay listed, greyed, with the reason.
-  const tooDeep = (id: string) => !canMove(plan, item.id, id)
-  const option = (entry: PlanItem, label: string) => (
-    <option key={entry.id} value={entry.id} disabled={tooDeep(entry.id) && entry.id !== item.parentId}>
-      {label}
-      {tooDeep(entry.id) && entry.id !== item.parentId ? ' (too many levels)' : ''}
-    </option>
-  )
+  const listed = (entry: PlanItem) => !inside.has(entry.id) && (!entry.done || entry.id === goal?.id || entry.id === milestone?.id)
+  const goals = childrenOf(plan, null).filter(listed)
+  const milestones = goal ? childrenOf(plan, goal.id).filter(listed) : []
+  const steps = milestone ? childrenOf(plan, milestone.id).filter((entry) => entry.id !== item.id && !entry.done && childrenOf(plan, entry.id).length === 0) : []
+  // Three levels at most: places it can't go are greyed with the reason.
+  const blocked = (id: string) => !canMove(plan, item.id, id)
+  const field = 'mt-1 w-full rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink disabled:opacity-50'
+  const label = 'min-w-0 text-xs text-muted'
   return (
-    <select
-      className="w-full max-w-sm rounded-lg border border-line bg-surface px-2 py-1.5 text-sm text-ink"
-      value={item.parentId ?? ''}
-      onChange={(event) => onChange(event.target.value || null)}
-      aria-label="Part of"
-      data-testid="plan-details-parent"
-    >
-      <option value="">Nothing (it's a goal of its own)</option>
-      {goals.length ? <optgroup label="Goals">{goals.map((entry) => option(entry, entry.title))}</optgroup> : null}
-      {milestones.length ? (
-        <optgroup label="Milestones">{milestones.map(({ entry, goal }) => option(entry, `${goal.title} › ${entry.title}`))}</optgroup>
-      ) : null}
-      {unscheduled.length ? (
-        <optgroup label="Unscheduled activities">{unscheduled.map((entry) => option(entry, entry.title))}</optgroup>
-      ) : null}
-    </select>
+    <div className="grid max-w-2xl grid-cols-1 gap-2 sm:grid-cols-3" data-testid="plan-details-parent">
+      <label className={label}>
+        Goal
+        <select
+          className={field}
+          value={goal?.id ?? ''}
+          onChange={(event) => (event.target.value === NEW ? setMaking('goal') : onMove(event.target.value || null))}
+          data-testid="part-of-goal"
+        >
+          <option value="">None (it's a goal)</option>
+          {goals.map((entry) => (
+            <option key={entry.id} value={entry.id} disabled={blocked(entry.id) && entry.id !== goal?.id}>
+              {entry.title}
+              {blocked(entry.id) && entry.id !== goal?.id ? ' (too many levels)' : ''}
+            </option>
+          ))}
+          <option value={NEW}>+ New goal…</option>
+        </select>
+        {making === 'goal' ? (
+          <NewName
+            what="goal"
+            onDone={(title) => {
+              setMaking(null)
+              if (!title) return
+              if (needsStep) setNewGoal(title)
+              else onMoveToNew({ goal: title })
+            }}
+          />
+        ) : null}
+      </label>
+      <label className={label}>
+        Milestone
+        <select
+          className={field}
+          value={milestone?.id ?? ''}
+          disabled={!goal && newGoal === null}
+          onChange={(event) => (event.target.value === NEW ? setMaking('milestone') : onMove(event.target.value || goal?.id || null))}
+          data-testid="part-of-milestone"
+        >
+          <option value="">{goal ? 'None (straight under the goal)' : 'Pick a goal first'}</option>
+          {milestones.map((entry) => (
+            <option key={entry.id} value={entry.id} disabled={blocked(entry.id) && entry.id !== milestone?.id}>
+              {entry.title}
+              {blocked(entry.id) && entry.id !== milestone?.id ? ' (too many levels)' : ''}
+            </option>
+          ))}
+          {goal ? <option value={NEW}>+ New milestone…</option> : null}
+        </select>
+        {making === 'milestone' && goal ? (
+          <NewName what="milestone" onDone={(title) => (setMaking(null), title && onMoveToNew({ milestone: title, goalId: goal.id }))} />
+        ) : null}
+        {newGoal !== null ? (
+          <NewName
+            what="milestone"
+            placeholder={`A milestone in “${newGoal}”, then Enter`}
+            onDone={(title) => {
+              setNewGoal(null)
+              // Without a milestone name, the goal's own name is used.
+              onMoveToNew({ goal: newGoal, milestone: title || newGoal })
+            }}
+          />
+        ) : null}
+      </label>
+      <label className={label}>
+        Step
+        <select
+          className={field}
+          value={item.id}
+          disabled={!milestone || !onLink || !steps.length}
+          onChange={(event) => {
+            if (event.target.value !== item.id) onLink?.(event.target.value)
+          }}
+          data-testid="part-of-step"
+        >
+          <option value={item.id}>{milestone ? item.title : 'Pick a milestone first'}</option>
+          {steps.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {entry.title}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
   )
 }

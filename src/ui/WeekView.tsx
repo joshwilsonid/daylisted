@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { addDaysISO, formatHourLabel, parseISODate, shortRange, snapTo, weekStart } from '../domain/time'
+import { addDaysISO, formatHourLabel, parseISODate, shortRange, snapTo, weekStart, formatLength } from '../domain/time'
 import { DAY_MINUTES, MIN_DURATION, type TimeBlock } from '../domain/types'
 import { goalColor } from '../domain/universal'
 import { activityFill } from './goalFill'
@@ -159,10 +159,10 @@ function WeekBlock({
 }) {
   const done = block.status === 'done'
   const running = !done && now !== null && block.startMinutes <= now && now < block.startMinutes + block.durationMinutes
-  // Goal colour fill (as in the day view); status marked on top: faded done, amber now, striped missed.
+  // Goal colour fill (as in the day view), grey once done; amber outline now.
   const missed = block.track === 'planned' && block.status === 'open' && !running && past
   const cancelled = block.status === 'skipped'
-  const tone = cancelled ? 'border-dashed border-line-strong text-muted line-through opacity-70' : running ? 'ring-2 ring-inset ring-status-doing' : done ? 'opacity-55' : ''
+  const tone = cancelled ? 'border-dashed border-line-strong text-muted line-through opacity-70' : running ? 'ring-2 ring-inset ring-status-doing' : ''
   const height = Math.max(block.durationMinutes * PX_PER_MINUTE, 12)
   return (
     <button
@@ -171,8 +171,7 @@ function WeekBlock({
       style={{
         top,
         height,
-        ...(cancelled ? {} : activityFill(goal)),
-        ...(missed ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(0,0,0,0.28) 0 6px, transparent 6px 12px)' } : {}),
+        ...(cancelled ? {} : activityFill(goal, done)),
       }}
       onClick={onOpen}
       title={`${block.title} · ${shortRange(block.startMinutes, block.durationMinutes)}`}
@@ -180,7 +179,9 @@ function WeekBlock({
       data-testid={`week-block-${block.title}`}
     >
       <span className="block truncate text-[11px] leading-[13px] font-medium">{block.title}</span>
-      {height >= 28 ? <span className="block truncate text-[10px] leading-3 opacity-85">{shortRange(block.startMinutes, block.durationMinutes)}</span> : null}
+      {height >= 28 ? <span className="block truncate text-[10px] leading-3 opacity-85">
+          {shortRange(block.startMinutes, block.durationMinutes)} · {formatLength(block.durationMinutes)}
+        </span> : null}
     </button>
   )
 }
