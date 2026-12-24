@@ -139,7 +139,9 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
       const item = plan.find((entry) => entry.id === focusId)
       if (!item) return
       const siblings = plan.filter((entry) => entry.parentId === item.parentId).sort((a, b) => a.order - b.order)
-      const index = siblings.findIndex((entry) => entry.id === item.id)
+      // Finished ones may be hidden: moving goes by the rows on show.
+      const shown = siblings.filter((entry) => rows.includes(entry.id))
+      const place = shown.findIndex((entry) => entry.id === item.id)
       const hasChildren = plan.some((entry) => entry.parentId === item.id)
       switch (event.key) {
         case 'Escape':
@@ -158,8 +160,8 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
           const down = event.key === 'ArrowDown'
           if (event.altKey) {
             // Reorder among its siblings.
-            const to = down ? index + 1 : index - 1
-            if (to >= 0 && to < siblings.length) movePlanItem(item.id, item.parentId, to)
+            const next = place < 0 ? undefined : shown[down ? place + 1 : place - 1]
+            if (next) movePlanItem(item.id, item.parentId, siblings.indexOf(next))
             return
           }
           const at = rows.indexOf(item.id)
@@ -174,7 +176,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
           event.preventDefault()
           if (hasChildren && collapsed.has(item.id)) toggleCollapse(item.id)
           else if (hasChildren) {
-            const first = plan.filter((entry) => entry.parentId === item.id).sort((a, b) => a.order - b.order)[0]
+            const first = plan.filter((entry) => entry.parentId === item.id && rows.includes(entry.id)).sort((a, b) => a.order - b.order)[0]
             if (first) pick(first.id, false)
           }
           return
@@ -201,7 +203,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
             movePlanItem(item.id, parent.parentId, parentSiblings.findIndex((entry) => entry.id === parent.id) + 1)
           } else {
             // In a level: the last step of the row above it.
-            const above = siblings[index - 1]
+            const above = shown[place - 1]
             if (!above) return
             movePlanItem(item.id, above.id, plan.filter((entry) => entry.parentId === above.id).length)
             if (collapsed.has(above.id)) toggleCollapse(above.id)
@@ -259,6 +261,24 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
     for (const item of plan) map.set(item.id, planStatus(plan, calendar.data.blocks, item.id, calendar.today, calendar.currentMinutes))
     return map
   }, [plan, calendar.data.blocks, calendar.today, calendar.currentMinutes])
+
+  // Finished activities stay out of the way unless asked for, at every level. One that repeats is never
+  // finished, so it and what it's part of stay. While searching, a match is shown wherever it is.
+  const finished = useMemo(() => {
+    const keep = new Set<string>()
+    for (const item of plan) {
+      if (!item.repeat) continue
+      for (let at: PlanItem | undefined = item; at && !keep.has(at.id); ) {
+        keep.add(at.id)
+        const parentId: string | null = at.parentId
+        at = parentId ? plan.find((entry) => entry.id === parentId) : undefined
+      }
+    }
+    return new Set(plan.filter((item) => statuses.get(item.id) === 'done' && !keep.has(item.id)).map((item) => item.id))
+  }, [plan, statuses])
+  const onShow = (item: PlanItem) => showDone || !finished.has(item.id) || matches.has(item.id) || opened.has(item.id)
+  // Counted as activities: a finished goal or milestone counts as its steps.
+  const doneCount = plan.filter((item) => childrenOf(plan, item.id).length === 0 && finished.has(item.id)).length
 
   /** Where a drop on this row would put the dragged item; null if it can't go there. */
   function targetFor(event: DragEvent<HTMLElement>, item: PlanItem): DropTarget | null {
@@ -341,8 +361,8 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
 
   function renderItem(item: PlanItem, level: number) {
     const allChildren = childrenOf(plan, item.id)
-    const children = allChildren
-    const leaves = children.length ? leavesOf(plan, item.id) : []
+    const children = allChildren.filter(onShow)
+    const leaves = allChildren.length ? leavesOf(plan, item.id) : []
     const doneLeaves = leaves.filter((leaf) => statuses.get(leaf.id) === 'done').length
     const status = statuses.get(item.id) ?? 'open'
     const slot = scheduledFor(plan, calendar.data.blocks, item.id)
@@ -520,15 +540,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
     )
   }
 
-  // Finished level 1 activities (and the history of logged ones) stay out of the way unless asked for.
-  const doneRoots = allRoots.filter((item) => statuses.get(item.id) === 'done')
-  // A finished activity that holds a match is shown while searching, so it can be scrolled to.
-  const rootOfMatch = new Set(order.map((id) => {
-    let item = plan.find((entry) => entry.id === id)
-    while (item?.parentId) item = plan.find((entry) => entry.id === item?.parentId)
-    return item?.id
-  }))
-  const roots = showDone ? allRoots : allRoots.filter((item) => statuses.get(item.id) !== 'done' || rootOfMatch.has(item.id))
+  const roots = allRoots.filter(onShow)
   const rootDrop = dropTarget?.id === null
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5" data-testid="plan-panel">
@@ -604,14 +616,14 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
             {allCollapsed ? 'Expand all' : 'Collapse all'}
           </button>
         ) : null}
-        {doneRoots.length ? (
+        {doneCount ? (
           <button
             type="button"
             className="shrink-0 rounded-full border border-line px-3 py-1 text-xs text-muted hover:bg-raised hover:text-ink"
             onClick={() => setShowDone(!showDone)}
             data-testid="plan-show-done"
           >
-            {showDone ? 'Hide done' : `Show done (${doneRoots.length})`}
+            {showDone ? 'Hide done' : `Show done (${doneCount})`}
           </button>
         ) : null}
       </div>
@@ -672,8 +684,14 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
 
       {roots.length === 0 ? (
         <p className="mt-6 rounded-xl border border-dashed border-line p-6 text-center text-sm text-muted">
-          Nothing planned yet. Add a big activity above, then press <b className="text-ink">Use AI</b> to break it into steps, or add them
-          yourself with <b className="text-ink">+ Step</b>.
+          {doneCount ? (
+            'Everything here is done. Add a goal above to plan what’s next.'
+          ) : (
+            <>
+              Nothing planned yet. Add a big activity above, then press <b className="text-ink">Use AI</b> to break it into steps, or add
+              them yourself with <b className="text-ink">+ Step</b>.
+            </>
+          )}
         </p>
       ) : (
         <ul className="mt-4 space-y-1.5" data-testid="plan-tree">
