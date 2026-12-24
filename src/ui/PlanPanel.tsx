@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { titleEmojis } from '../domain/emoji'
 import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, totalMinutes, type PlanStatus } from '../domain/plan'
 import { MAX_PLAN_LEVEL, type PlanItem } from '../domain/types'
-import { hasUnscheduled, planPriority } from '../domain/universal'
+import { goalColor, hasUnscheduled, planPriority } from '../domain/universal'
 import type { CalendarController } from '../state/useCalendar'
 import { activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
@@ -209,10 +209,10 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
         }
       }
     }
-    // A click anywhere that isn't a Plan row lets go of the selection.
+    // A click anywhere that isn't a Plan row (or its details panel) lets go of the selection.
     const onDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('[data-plan-row], [data-plan-menu], [data-testid="toast"]')) return
+      if (target?.closest('[data-plan-row], [data-plan-menu], [data-testid="toast"], [data-testid="plan-details-panel"], [data-testid="time-editor"]')) return
       setPicked(new Set())
     }
     window.addEventListener('keydown', onKey)
@@ -348,6 +348,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
     const isCollapsed = collapsed.has(item.id) && !opened.has(item.id)
     const isTarget = dropTarget?.id === item.id
     const isPicked = picked.has(item.id)
+    const goalOf = goalColor(plan, item.id)
     return (
       <li key={item.id} data-testid={`plan-item-${item.title}`} className={level === 1 ? 'pt-2 first:pt-0' : ''}>
         <div
@@ -389,7 +390,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
             setMenu({ x: event.clientX, y: event.clientY, ids })
           }}
           aria-selected={isPicked}
-          style={{ marginLeft: (level - 1) * 28, paddingLeft: 8 }}
+          style={{ marginLeft: (level - 1) * 28, paddingLeft: 8, ...(goalOf ? { borderLeftColor: goalOf } : {}) }}
           data-level={level}
           data-plan-row={item.id}
         >
@@ -456,6 +457,9 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
                 onTime={(day, start) => calendar.setPlanItemTime(item.id, day, start)}
                 onLength={(minutes) => calendar.editPlanItem(item.id, { durationMinutes: minutes })}
                 onClear={() => calendar.unschedulePlanItem(item.id)}
+                // Steps can repeat; a goal or milestone repeats through its steps.
+                repeat={item.repeat?.rule ?? null}
+                onRepeat={children.length === 0 && slot ? (rule) => calendar.setPlanRepeat(item.id, rule, slot.date) : undefined}
                 testId={`plan-time-${item.title}`}
               />
               {level === 1 && status !== 'done' ? <span title="Priority: 1 is do first, 10 is whenever">P{planPriority(item)}</span> : null}

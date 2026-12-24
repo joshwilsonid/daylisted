@@ -26,12 +26,14 @@ import { createSampleDay } from '../domain/seed'
 import {
   completeTask as completeTaskOccurrence,
   createTask,
+  describeRecurrence,
   patchTask,
   undoLastCompletion,
   type Recurrence,
   type RecurringTask,
 } from '../domain/tasks'
 import { missedBlocks, upcomingBlocks } from '../domain/insights'
+import { setRepeat } from '../domain/repeat'
 import { fitIn, makeRoom, resolveOverlaps } from '../domain/makeRoom'
 import { clampPriority, DEFAULT_PRIORITY } from '../domain/priority'
 import { calendarReady, nextUnscheduledStep, planPriority, rootOf, syncUniversal, unscheduledRoots } from '../domain/universal'
@@ -39,7 +41,7 @@ import { copyBlock, pastePlan, type Clip } from '../domain/clipboard'
 import { canMove, childrenOf, leavesOf, levelOf, moveItem, newPlanItem, planStatus, subtreeIds } from '../domain/plan'
 import { extendOverruns, finishAtNow, restoreFinished, settleMove } from '../domain/reschedule'
 import { summarizeDay } from '../domain/stats'
-import { addDaysISO, formatShortDate, nowMinutes, shortClock, todayISO } from '../domain/time'
+import { addDaysISO, createId, formatShortDate, nowMinutes, shortClock, todayISO } from '../domain/time'
 import type {
   AppData,
   BlockStatus,
@@ -51,7 +53,7 @@ import type {
   Track,
   ZoomLevel,
 } from '../domain/types'
-import { DAY_MINUTES, MAX_PLAN_LEVEL, MIN_DURATION } from '../domain/types'
+import { DAY_MINUTES, MAX_PLAN_LEVEL, MIN_DURATION, ZOOM_STEPS } from '../domain/types'
 import { clearSampleDay, loadOrSeed, saveData } from '../storage/localStorageAdapter'
 import { loadHistory, saveHistory } from '../storage/historyStore'
 import { liveSlots, moveItemSlots, placeSteps, planDay, putOff, rescheduleMissed } from '../domain/scheduling'
@@ -82,6 +84,13 @@ export function useCalendar() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   /** Rows picked in the Plan (click, Cmd/Shift-click): what Backspace, copy, cut and duplicate act on. */
   const [planPicked, setPlanPicked] = useState<Set<string>>(new Set())
+  // The Plan activity whose details card is open over the calendar (Do), if any.
+  const [detailsId, setDetailsId] = useState<string | null>(null)
+  /** Open an activity's card from a list; a card opened from the calendar closes, so only one is open. */
+  const openDetails = useCallback((id: string) => {
+    setSelectedId(null)
+    setDetailsId(id)
+  }, [])
   // "Break it down with AI" from a refused drop, then schedule the new steps where it was dropped.
   const breakDownRef = useRef<((id: string) => Promise<void>) | null>(null)
   const pendingSchedule = useRef<{ id: string; startMinutes?: number; onDate: string } | null>(null)
@@ -422,6 +431,24 @@ export function useCalendar() {
   )
 
   /**
+   * Move several activities together by the same number of minutes, keeping their spacing (one undo
+   * step). What they land on makes room for them; they never push each other.
+   */
+  const moveBlocksBy = useCallback(
+    (ids: string[], deltaMinutes: number) => {
+      if (!deltaMinutes || !ids.length) return
+      const chosen = new Set(ids)
+      update((current) => {
+        const group = current.blocks.filter((block) => chosen.has(block.id)).map((block) => touchBlock(block, { startMinutes: block.startMinutes + deltaMinutes }))
+        let others = current.blocks.filter((block) => !chosen.has(block.id))
+        for (const block of group) others = fitIn([...others, block], block.id).filter((entry) => entry.id !== block.id)
+        return { ...current, blocks: [...others, ...group] }
+      })
+    },
+    [update],
+  )
+
+  /**
    * Take an activity off the calendar and put it back in Unscheduled at a priority. If it was
    * running, the minutes already spent stay on the calendar as done; only the rest goes back.
    * Logged and finished activities stay where they are.
@@ -739,7 +766,12 @@ export function useCalendar() {
   /** Unscheduled: level 1 Plan activities still waiting for a time, highest priority (1) first. */
   const unscheduled = useMemo(() => unscheduledRoots(data.plan ?? [], data.blocks), [data.plan, data.blocks])
   /** On the calendar and not done yet, soonest first. */
-  const upcoming = useMemo(() => upcomingBlocks(data.blocks, today, currentMinutes), [currentMinutes, data.blocks, today])
+  // Activities with a repeat rule: lists show only their next repeat.
+  const repeatingIds = useMemo(() => new Set((data.plan ?? []).filter((item) => item.repeat).map((item) => item.id)), [data.plan])
+  const upcoming = useMemo(
+    () => upcomingBlocks(data.blocks, today, currentMinutes, undefined, repeatingIds),
+    [currentMinutes, data.blocks, repeatingIds, today],
+  )
 
   /** Set a level 1 activity's priority, 1 (do first) to 10 (whenever). */
   const setPlanPriority = useCallback(
@@ -762,11 +794,11 @@ export function useCalendar() {
       const root = block.planItemId ? rootOf(plan, block.planItemId) : undefined
       return root ? planPriority(root) : DEFAULT_PRIORITY
     }
-    return missedBlocks(data.blocks, today, currentMinutes)
+    return missedBlocks(data.blocks, today, currentMinutes, undefined, repeatingIds)
       .map((block, index) => ({ block, index, priority: priorityOfBlock(block) }))
       .sort((a, b) => a.priority - b.priority || a.index - b.index)
       .map(({ block }) => block)
-  }, [currentMinutes, data.blocks, data.plan, today])
+  }, [currentMinutes, data.blocks, data.plan, repeatingIds, today])
 
   /**
    * Put an activity on the calendar as a planned block; without a start, use the next free slot.
@@ -994,8 +1026,12 @@ export function useCalendar() {
     (blocks: TimeBlock[], afterId: string | null, verb = 'Pasted') => {
       const after = afterId ? data.blocks.find((block) => block.id === afterId) : undefined
       let next = data.blocks
+      let nextPlan = plan
       let last: TimeBlock | null = null
       let at = after ? { date: after.date, start: after.startMinutes + after.durationMinutes } : null
+      // A duplicate is its own activity: a Plan step gets a twin beside it in the Plan (otherwise the
+      // copy, sharing the step and touching it, would join back onto the original).
+      const duplicating = verb === 'Duplicated'
       for (const source of blocks) {
         const day = at?.date ?? date
         const from = at?.start ?? (day === today ? Math.ceil(currentMinutes / MIN_DURATION) * MIN_DURATION : 9 * 60)
@@ -1003,6 +1039,16 @@ export function useCalendar() {
           ? Math.min(from, 24 * 60 - source.durationMinutes)
           : findNextFreeSlot(next, day, 'planned', from, source.durationMinutes, data.settings.snapMinutes)
         const copy = copyBlock(source, plan, { date: day, startMinutes: start })
+        const original = duplicating && copy.planItemId ? nextPlan.find((item) => item.id === copy.planItemId) : undefined
+        if (original) {
+          const twin: PlanItem = { ...original, id: createId(), order: original.order + 0.5, done: false, repeat: undefined, createdAt: new Date().toISOString() }
+          const siblings = [...nextPlan.filter((item) => item.parentId === original.parentId && item.id !== original.id), twin, original].sort(
+            (a, b) => a.order - b.order,
+          )
+          const order = new Map(siblings.map((item, index) => [item.id, index]))
+          nextPlan = [...nextPlan, twin].map((item) => (order.has(item.id) ? { ...item, order: order.get(item.id)! } : item))
+          copy.planItemId = twin.id
+        }
         const future = day > today || (day === today && start >= currentMinutes)
         if (future) copy.track = 'planned'
         next = [...makeRoom(next, copy).blocks, copy]
@@ -1011,7 +1057,8 @@ export function useCalendar() {
       }
       if (!last) return
       const placed = next
-      update((current) => ({ ...current, blocks: placed }))
+      const placedPlan = nextPlan
+      update((current) => ({ ...current, blocks: placed, ...(placedPlan !== plan ? { plan: placedPlan } : {}) }))
       setSelectedId(last.id)
       setPlanPicked(new Set())
       if (last.date !== date) setDate(last.date)
@@ -1149,7 +1196,7 @@ export function useCalendar() {
           DAY_MINUTES - total,
         ),
       )
-      update((current) => ({ ...current, blocks: placeSteps(current.blocks, current.plan ?? [], steps, onDate, start) }))
+      update((current) => ({ ...current, blocks: placeSteps(current.blocks, steps, onDate, start) }))
       const scheduled =
         steps.length === 1
           ? `Scheduled “${steps[0].title}” at ${shortClock(start)}.`
@@ -1228,6 +1275,30 @@ export function useCalendar() {
       showToast(`Moved “${item.title}” to ${onDate === today ? 'today' : formatShortDate(onDate)} at ${shortClock(startMinutes)}.`)
     },
     [data.blocks, plan, schedulePlanItem, showToast, today, update],
+  )
+
+  /** Colour activities (or goals), or clear theirs (null) so they take their goal's again. One undo step. */
+  const setColors = useCallback(
+    (ids: string[], color: string | null) => {
+      const chosen = new Set(ids)
+      update((current) => ({
+        ...current,
+        plan: (current.plan ?? []).map((item) => (chosen.has(item.id) ? { ...item, color: color ?? undefined } : item)),
+      }))
+    },
+    [update],
+  )
+  const setGoalColor = useCallback((id: string, color: string | null) => setColors([id], color), [setColors])
+
+  /** Make an activity repeat (or stop), counting from `fromDate`: the day of the one being edited. */
+  const setPlanRepeat = useCallback(
+    (id: string, rule: Recurrence | null, fromDate: string) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      update((current) => ({ ...current, ...setRepeat(current.blocks, current.plan ?? [], id, rule, fromDate) }))
+      showToast(rule ? `“${item.title}” repeats ${describeRecurrence(rule, fromDate).replace(/^\w/, (letter) => letter.toLowerCase())}.` : `“${item.title}” no longer repeats.`)
+    },
+    [plan, showToast, update],
   )
 
   /** Take a Plan item and its steps off the calendar (anything not done), back to Unscheduled. */
@@ -1324,6 +1395,19 @@ export function useCalendar() {
     [update],
   )
 
+  /** Where the calendar's zoom is among ZOOM_STEPS (0 = the whole day). */
+  const zoomStep = Math.max(0, ZOOM_STEPS.indexOf(data.settings.fit ?? (data.settings.wholeDay ? 'whole' : data.settings.zoom)))
+  /** Zoom out (negative) or in (positive) by whole steps, stopping at either end. */
+  const zoomBy = useCallback(
+    (delta: number) => {
+      const step = ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, zoomStep + delta))]
+      if (step === ZOOM_STEPS[zoomStep]) return
+      if (typeof step === 'number') setZoom(step)
+      else setFit(step)
+    },
+    [setFit, setZoom, zoomStep],
+  )
+
   const setSnap = useCallback(
     (snapMinutes: SnapMinutes) => {
       update((current) => ({ ...current, settings: { ...current.settings, snapMinutes } }))
@@ -1397,6 +1481,7 @@ export function useCalendar() {
     moveBlock,
     resizeBlock,
     settleMovedBlock,
+    moveBlocksBy,
     deleteBlock,
     unscheduleBlock,
     setStatus,
@@ -1429,16 +1514,24 @@ export function useCalendar() {
     pasteBlockClip,
     planPicked,
     setPlanPicked,
+    detailsId,
+    setDetailsId,
+    openDetails,
     movePlanItem,
     togglePlanDone,
     schedulePlanItem,
     unschedulePlanItem,
     setPlanItemTime,
+    setPlanRepeat,
+    setGoalColor,
+    setColors,
     breakDownPlanItem,
     scheduleActivity,
     toggleBlockDone,
     setZoom,
     setFit,
+    zoomStep,
+    zoomBy,
     setSnap,
     clearSample,
     importData,

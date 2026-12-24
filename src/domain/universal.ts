@@ -1,4 +1,5 @@
 import { mergeTouching } from './makeRoom'
+import { fillRepeats } from './repeat'
 import { childrenOf, leavesOf, levelOf, planStatus } from './plan'
 import { clampPriority, DEFAULT_PRIORITY, priorityOf } from './priority'
 import { createId } from './time'
@@ -145,6 +146,23 @@ export function syncUniversal(data: AppData): AppData {
     }
   }
 
+  // 6. Repeating activities stay filled in on the calendar two weeks ahead.
+  if (plan.some((item) => item.repeat)) {
+    const filled = fillRepeats(blocks, plan)
+    if (filled.changed) {
+      blocks = filled.blocks
+      plan = filled.plan
+      changed = true
+    }
+  }
+
+  // 7. Its goal and milestone used to be copied into the notes; that is the Part of field now.
+  const titles = new Set(plan.map((item) => item.title.trim()))
+  if (blocks.some((block) => isPathNote(block, titles))) {
+    blocks = blocks.map((block) => (isPathNote(block, titles) ? { ...block, notes: undefined } : block))
+    changed = true
+  }
+
   if (!changed) return data
   return { ...data, plan, blocks, activities: [] }
 }
@@ -209,4 +227,21 @@ export function rootOf(plan: PlanItem[], itemId: string): PlanItem | undefined {
     current = plan.find((item) => item.id === parentId)
   }
   return current
+}
+
+/** Notes that are only a copy of its goal and milestone ("Goal › Milestone"), written when it was scheduled. */
+function isPathNote(block: TimeBlock, titles: Set<string>): boolean {
+  const notes = block.notes?.trim()
+  if (!block.planItemId || !notes) return false
+  return notes.split(' › ').every((part) => titles.has(part.trim()))
+}
+
+/** An item's colour: its own, else its milestone's, else its goal's (undefined if none has one). */
+export function goalColor(plan: PlanItem[], itemId: string | undefined): string | undefined {
+  for (let current = plan.find((item) => item.id === itemId); current; ) {
+    if (current.color) return current.color
+    const parentId = current.parentId
+    current = parentId ? plan.find((item) => item.id === parentId) : undefined
+  }
+  return undefined
 }

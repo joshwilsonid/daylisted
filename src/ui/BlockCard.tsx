@@ -3,11 +3,16 @@ import { titleEmojis } from '../domain/emoji'
 import type { TaskOnDate } from '../domain/tasks'
 import { shortClock, shortRange } from '../domain/time'
 import type { TimeBlock } from '../domain/types'
+import { activityFill } from './goalFill'
 
 interface BlockCardProps {
   block: TimeBlock
   /** "Goal › Milestone" for a step in the Plan, shown in the card. */
   parents?: string
+  /** Its goal's colour: the fill (neutral grey without one). */
+  goal?: string
+  /** It has ended (an earlier day, or earlier today): not done by now means missed. */
+  past?: boolean
   top: number
   height: number
   left: string
@@ -16,7 +21,8 @@ interface BlockCardProps {
   selected: boolean
   /** The current time falls inside this event: an unfinished one shows amber, as if in progress. */
   happeningNow?: boolean
-  onSelect: () => void
+  /** `toggle`: ⌘/Ctrl-click, adding it to (or taking it out of) a selection of several. */
+  onSelect: (toggle?: boolean) => void
   onMoveStart: (event: PointerEvent<HTMLDivElement>) => void
   onResizeStart: (event: PointerEvent<HTMLButtonElement>) => void
   onToggleDone?: () => void
@@ -25,6 +31,8 @@ interface BlockCardProps {
 export function BlockCard({
   block,
   parents = '',
+  goal,
+  past = false,
   top,
   height,
   left,
@@ -41,9 +49,13 @@ export function BlockCard({
   const done = block.status === 'done'
   const skipped = block.status === 'skipped'
   const inProgress = block.status === 'in_progress' || (happeningNow && block.status === 'open')
+  // Planned, its time has gone and it wasn't done or cancelled.
+  const missed = planned && past && !inProgress && block.status === 'open'
   // Name the status on the card unless it is the usual one for its track.
   const statusNote = skipped
     ? 'cancelled'
+    : missed
+      ? 'missed'
     : happeningNow && block.status === 'open'
       ? 'now'
       : inProgress
@@ -56,25 +68,33 @@ export function BlockCard({
   // Tall enough for its goal and milestone on a line of their own, above the title.
   const parentsLine = Boolean(parents) && boxHeight >= 60
 
-  // Status lights: green (go) until it is done, amber while in progress, red (stop) once done.
-  // Cancelled is faint and dashed.
-  const tone = done
-    ? 'border-surface bg-status-done text-on-light'
-    : skipped
-      ? 'border-dashed border-line-strong bg-surface text-muted'
-      : inProgress
-        ? 'border-surface bg-status-doing text-on-light'
-        : 'border-surface bg-status-todo text-on-light'
+  // The fill is its goal's colour. Status is marked on top: done is ticked and faded, now has an
+  // amber outline, missed is striped, cancelled is faint, dashed and struck through.
+  const tone = skipped
+    ? 'border-dashed border-line-strong bg-surface text-muted'
+    : inProgress
+      ? 'border-status-doing ring-2 ring-status-doing ring-inset'
+      : 'border-surface'
+  const fill: CSSProperties = skipped
+    ? {}
+    : {
+        ...activityFill(goal),
+        ...(missed
+          ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(0,0,0,0.28) 0 6px, transparent 6px 12px)' }
+          : {}),
+      }
 
   return (
     <div
       className={`block-card absolute box-border cursor-pointer overflow-hidden rounded-md px-2 text-left ${
         skipped ? 'border-[1.5px]' : 'border'
-      } ${oneLine ? 'flex items-center py-0' : 'py-1'} ${tone} ${skipped ? 'opacity-70' : ''} ${
+      } ${oneLine ? 'flex items-center py-0' : 'py-1'} ${tone} ${skipped ? 'opacity-70' : done ? 'opacity-55' : ''} ${
         selected ? 'outline-2 outline-accent' : ''
       }`}
       data-status={block.status}
-      style={{ top, height: boxHeight, left, width, zIndex }}
+      data-block-id={block.id}
+      data-missed={missed ? 'true' : undefined}
+      style={{ top, height: boxHeight, left, width, zIndex, ...fill }}
       data-testid={`block-${block.track}-${block.title}`}
       title={parents ? `${parents} › ${block.title}` : block.title}
       data-done={done ? 'true' : 'false'}
@@ -83,7 +103,7 @@ export function BlockCard({
       tabIndex={0}
       aria-pressed={selected}
       aria-label={`${parents ? `${parents} › ` : ''}${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${
-        done ? 'done' : skipped ? 'cancelled' : inProgress ? 'happening now' : 'not done'
+        done ? 'done' : skipped ? 'cancelled' : inProgress ? 'happening now' : missed ? 'missed' : 'not done'
       }`}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || selected) return
@@ -95,7 +115,7 @@ export function BlockCard({
       onPointerDown={onMoveStart}
       onClick={(event) => {
         event.stopPropagation()
-        onSelect()
+        onSelect(event.metaKey || event.ctrlKey)
       }}
     >
       {parentsLine ? (
@@ -149,15 +169,15 @@ interface TaskChipProps {
   onOpen: () => void
 }
 
-/** A task on the calendar: green with a round checkbox until done, then red. */
+/** A task on the calendar: neutral grey with a round checkbox; ticked and faded once done. */
 export function TaskChip({ entry, style, className = '', onToggle, onOpen }: TaskChipProps) {
   const { task, done, actionable } = entry
   return (
     <div
       className={`flex items-center gap-1.5 overflow-hidden rounded-md border px-2 text-[13px] leading-5 ${
-        done ? 'border-surface bg-status-done text-on-light' : 'border-surface bg-status-todo text-on-light'
-      } ${className}`}
-      style={style}
+        done ? 'opacity-55' : ''
+      } border-surface ${className}`}
+      style={{ ...activityFill(undefined), ...style }}
       onClick={(event) => {
         event.stopPropagation()
         onOpen()
@@ -211,7 +231,7 @@ function CheckCircle({
       disabled={disabled}
       title={disabled ? 'A future repeat: tick off the current one first' : undefined}
       className={`grid h-[15px] w-[15px] shrink-0 place-items-center rounded-full border-[1.5px] disabled:cursor-default disabled:opacity-60 ${
-        done ? 'border-on-light bg-on-light text-status-done' : 'border-current'
+        'border-current'
       }`}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => {

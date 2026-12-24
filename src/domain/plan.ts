@@ -91,7 +91,13 @@ export type PlanStatus = Extract<BlockStatus, 'open' | 'in_progress' | 'done'>
 export function planStatus(items: PlanItem[], blocks: TimeBlock[], id: string, today?: string, nowMinutes?: number): PlanStatus {
   const item = items.find((entry) => entry.id === id)
   if (!item) return 'open'
-  const linked = blocks.filter((block) => block.planItemId === id && block.status !== 'skipped')
+  let linked = blocks.filter((block) => block.planItemId === id && block.status !== 'skipped')
+  // A repeating activity is never finished: its state is today's repeat (or, without a day, the next one).
+  if (item.repeat) {
+    const current = today ? linked.filter((block) => block.date === today) : linked.filter((block) => block.status !== 'done').slice(0, 1)
+    if (!item.done && current.length === 0) return 'open'
+    linked = current
+  }
   // Split activities share an item: it's done when every part is, and under way when some are.
   if (item.done || (linked.length > 0 && linked.every((block) => block.status === 'done'))) return 'done'
   if (linked.some((block) => block.status === 'done')) return 'in_progress'
@@ -119,5 +125,7 @@ export function scheduledFor(items: PlanItem[], blocks: TimeBlock[], id: string)
   const linked = blocks
     .filter((block) => block.planItemId && ids.has(block.planItemId) && block.status !== 'skipped')
     .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+  // Something that repeats shows its next one still to do, not the first it ever had.
+  if (items.some((item) => item.repeat && ids.has(item.id))) return linked.find((block) => block.status !== 'done') ?? linked.at(-1) ?? null
   return linked[0] ?? null
 }

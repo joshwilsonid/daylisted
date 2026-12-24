@@ -94,7 +94,7 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
         0,
         Math.min(action.startMinutes ?? findNextFreeSlot(next, action.date, 'planned', planningStart(action.date, now), total, MIN_DURATION), DAY_MINUTES - total),
       )
-      const after = placeSteps(next, plan, steps, action.date, start, now)
+      const after = placeSteps(next, steps, action.date, start, now)
       track(next, after)
       next = after
       continue

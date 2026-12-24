@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { layoutDay } from '../domain/blocks'
+import { goalColor } from '../domain/universal'
+import { ColourPicker } from './ColourPicker'
+import { ZoomControl } from './ZoomControl'
 import { tasksForDate, type TaskOnDate } from '../domain/tasks'
 import { formatHourLabel, parseISODate, shortRange, snapTo } from '../domain/time'
 import { DAY_MINUTES, FIT_HOURS, MIN_DURATION, ZOOM_PX_PER_MINUTE, type TimeBlock, type Track } from '../domain/types'
@@ -24,6 +27,8 @@ interface DragState {
   durationMinutes: number
   /** The event as it was when the drag began. */
   before: TimeBlock
+  /** Dragging several picked activities together: their ids, and the earliest start and latest end. */
+  group?: { ids: string[]; first: number; last: number }
 }
 
 type CalendarItem =
@@ -32,6 +37,8 @@ type CalendarItem =
 
 /** Task chips are a fixed height, like a short event. */
 const TASK_CHIP_PX = 24
+/** The strip down the right edge kept free of activities, for dragging in new ones. */
+const DRAW_GUTTER_PX = 44
 
 function timeZoneLabel(): string {
   try {
@@ -44,12 +51,33 @@ function timeZoneLabel(): string {
 export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimelineProps) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
+  /** The pointer moved during this drag (so letting go isn't a click). */
+  const dragMoved = useRef(false)
+  /** Set for the click that follows the end of a drag, so it doesn't open the card. */
+  const dragClick = useRef(false)
   // Kept in a ref: this effect re-subscribes on every change while dragging.
   const dropSpot = useRef<ReturnType<typeof unscheduledSpotAt>>(null)
   const [ghost, setGhost] = useState<{ x: number; y: number; title: string; priority?: number } | null>(null)
   const [dropPreview, setDropPreview] = useState<{ start: number; duration: number; title: string } | null>(null)
   /** Press-and-drag on empty calendar: where the press started and where the pointer is, in minutes. */
   const [draw, setDraw] = useState<{ anchor: number; current: number; top: number } | null>(null)
+  /** The track, and the strip down its right edge where dragging adds an activity. */
+  const trackRef = useRef<HTMLDivElement>(null)
+  const gutterRef = useRef<HTMLDivElement>(null)
+  /** Drag down the hour labels: a box that selects the activities it touches. */
+  const [box, setBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  /** Activities picked with the box, for recolouring together. */
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  /** How far (in minutes) the picked group has been dragged so far: drawn live, saved on letting go. */
+  const [groupDelta, setGroupDelta] = useState(0)
+  const groupDeltaRef = useRef(0)
+  const clearPicked = () => setPicked((current) => (current.size ? new Set() : current))
+  // Another day: nothing picked.
+  const [pickedDate, setPickedDate] = useState(calendar.date)
+  if (pickedDate !== calendar.date) {
+    setPickedDate(calendar.date)
+    setPicked(new Set())
+  }
   /** A drag that drew an activity also fires a click; this swallows it. */
   const suppressClick = useRef(false)
   // Whole day: the 24 hours fit the height of the window, so nothing needs scrolling.
@@ -61,6 +89,29 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     observer.observe(node)
     return () => observer.disconnect()
   }, [])
+  // Pinch on a trackpad (or ⌘/Ctrl + scroll) zooms the calendar, one step per pinch.
+  const zoomBy = calendar.zoomBy
+  useEffect(() => {
+    const node = scrollerRef.current
+    if (!node) return
+    let pinched = 0
+    let resting = 0
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      pinched += event.deltaY
+      window.clearTimeout(resting)
+      resting = window.setTimeout(() => (pinched = 0), 250)
+      if (Math.abs(pinched) < 40) return
+      zoomBy(pinched > 0 ? -1 : 1)
+      pinched = 0
+    }
+    node.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      node.removeEventListener('wheel', onWheel)
+      window.clearTimeout(resting)
+    }
+  }, [zoomBy])
   const fit = calendar.data.settings.fit ?? (calendar.data.settings.wholeDay ? 'whole' : undefined)
   const pxPerMinute =
     fit && fitHeight > 0 ? Math.max(0.3, (fitHeight - 24) / (FIT_HOURS[fit] * 60)) : ZOOM_PX_PER_MINUTE[calendar.data.settings.zoom]
@@ -188,7 +239,16 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     if (!drag) return
 
     const onMove = (event: PointerEvent) => {
+      if (Math.abs(event.clientY - drag.originY) > 3) dragMoved.current = true
       const deltaMinutes = (event.clientY - drag.originY) / pxPerMinute
+      if (drag.group) {
+        // The whole group moves by the same amount, and stays within the day.
+        const { first, last } = drag.group
+        const delta = Math.max(-first, Math.min(DAY_MINUTES - last, snapTo(deltaMinutes, snap)))
+        groupDeltaRef.current = delta
+        setGroupDelta(delta)
+        return
+      }
       if (drag.mode === 'move') {
         // Dragged off the calendar onto the Unscheduled list: it stays put until dropped there.
         const spot = unscheduledSpotAt(event.clientX, event.clientY)
@@ -207,6 +267,18 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     }
 
     const onUp = () => {
+      if (drag.group) {
+        const delta = groupDeltaRef.current
+        groupDeltaRef.current = 0
+        setGroupDelta(0)
+        if (delta) calendar.moveBlocksBy(drag.group.ids, delta)
+        setDrag(null)
+        if (dragMoved.current) {
+          dragClick.current = true
+          window.setTimeout(() => (dragClick.current = false), 0)
+        }
+        return
+      }
       markUnscheduledSpot(null)
       setGhost(null)
       const spot = dropSpot.current
@@ -219,6 +291,11 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
         if (resized) calendar.resizeBlock(drag.id, resized.durationMinutes)
       }
       setDrag(null)
+      // Letting go after a drag also fires a click: that one shouldn't open the card.
+      if (dragMoved.current) {
+        dragClick.current = true
+        window.setTimeout(() => (dragClick.current = false), 0)
+      }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -248,6 +325,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     }
     if (drag || event.target !== event.currentTarget) return
     calendar.setSelectedId(null)
+    clearPicked()
   }
 
   /** Minutes at a pointer position on the day, to the nearest 5. */
@@ -255,12 +333,57 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
     return Math.min(DAY_MINUTES, Math.max(0, Math.round((clientY - top) / pxPerMinute / 5) * 5))
   }
 
+  /** A press on empty calendar (or the right-hand strip, beside activities) draws a new activity. */
   function startDraw(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || drag || event.target !== event.currentTarget) return
+    if (event.button !== 0 || drag) return
+    if (event.target !== event.currentTarget && event.target !== gutterRef.current) return
     const top = event.currentTarget.getBoundingClientRect().top
     const anchor = fiveMinutesAt(event.clientY, top)
     setDraw({ anchor, current: anchor, top })
   }
+
+  // Dragging the selection box: everything it touches is picked when it is let go.
+  useEffect(() => {
+    if (!box) return
+    const onMove = (event: PointerEvent) => setBox((current) => (current ? { ...current, x1: event.clientX, y1: event.clientY } : current))
+    const onUp = (event: PointerEvent) => {
+      setBox(null)
+      const left = Math.min(box.x0, box.x1)
+      const right = Math.max(box.x0, box.x1)
+      const top = Math.min(box.y0, box.y1)
+      const bottom = Math.max(box.y0, box.y1)
+      // Barely moved: a click on empty time (it lets go of anything selected).
+      if (right - left < 6 && bottom - top < 6) return
+      suppressClick.current = true
+      const cards = [...(trackRef.current?.querySelectorAll<HTMLElement>('[data-block-id]') ?? [])]
+      const ids = cards
+        .filter((card) => {
+          const rect = card.getBoundingClientRect()
+          return rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top
+        })
+        .map((card) => card.dataset.blockId!)
+      // With ⌘/Ctrl held, the box adds to what is already picked.
+      const keep = event.metaKey || event.ctrlKey
+      calendar.setSelectedId(null)
+      setPicked((current) => new Set([...(keep ? current : []), ...ids]))
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+  }, [box, calendar])
+
+  // Esc lets go of the picked activities.
+  useEffect(() => {
+    if (!picked.size) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isEditable(event.target)) setPicked(new Set())
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [picked])
 
   useEffect(() => {
     if (!draw) return
@@ -297,13 +420,25 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
   function startDrag(id: string, mode: DragState['mode'], event: ReactPointerEvent) {
     event.stopPropagation()
     event.preventDefault()
+    // ⌘/Ctrl-press is for picking (on click), not moving.
+    if (event.metaKey || event.ctrlKey) return
     const block = calendar.dayBlocks.find((item) => item.id === id)
     if (!block) return
     // preventDefault keeps focus where it was, so leave any text box: otherwise
     // Backspace would edit that box instead of deleting this event.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    calendar.setSelectedId(id)
-    setDrag({ id, mode, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block })
+    // Pressing doesn't open the card: only a click (let go without dragging) does.
+    dragMoved.current = false
+    // Pressing one of several picked activities drags them all, as a fixed group.
+    const members = mode === 'move' && picked.size > 1 && picked.has(id) ? calendar.dayBlocks.filter((item) => picked.has(item.id)) : []
+    const group = members.length > 1
+      ? {
+          ids: members.map((item) => item.id),
+          first: Math.min(...members.map((item) => item.startMinutes)),
+          last: Math.max(...members.map((item) => item.startMinutes + item.durationMinutes)),
+        }
+      : undefined
+    setDrag({ id, mode, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block, group })
   }
 
   function onDragOver(event: DragEvent<HTMLDivElement>) {
@@ -342,7 +477,15 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
   const zone = timeZoneLabel()
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col" data-testid="day-timeline">
+    <section className="relative flex min-h-0 flex-1 flex-col" data-testid="day-timeline">
+      {picked.size ? (
+        <PickedColours
+          count={picked.size}
+          planIds={[...new Set(calendar.dayBlocks.filter((block) => picked.has(block.id) && block.planItemId).map((block) => block.planItemId!))]}
+          calendar={calendar}
+          onDone={() => setPicked(new Set())}
+        />
+      ) : null}
       {ghost ? (
         <div
           className="pointer-events-none fixed z-[80] rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink shadow-2xl"
@@ -368,9 +511,12 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
               {date.getDate()}
             </span>
           </div>
-          <p className={`hidden pb-1 text-[11px] text-muted ${compact ? '' : 'lg:block'}`}>
-            Drag on empty time before now to log it · after now to plan it · or just tell the assistant
-          </p>
+          <div className="flex items-end gap-4">
+            <p className={`hidden pb-2.5 text-[11px] text-muted ${compact ? '' : 'xl:block'}`}>
+              Drag on empty time to add (before now logs it) · ⌘-click or drag down the hours to select several
+            </p>
+            <ZoomControl calendar={calendar} hoursShown={fitHeight > 0 ? fitHeight / (pxPerMinute * 60) : 8} />
+          </div>
         </div>
       </div>
 
@@ -391,7 +537,16 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
 
       <div ref={scrollerRef} className="timeline-scroll min-h-0 flex-1 overflow-auto">
         <div className="relative grid grid-cols-[72px_1fr]" style={{ height: dayHeight + 16 }}>
-          <div className="relative">
+          {/* Dragging from the hour labels also draws a selection box. */}
+          <div
+            className="relative cursor-default select-none"
+            onPointerDown={(event) => {
+              if (event.button !== 0 || drag) return
+              event.preventDefault()
+              setBox({ x0: event.clientX, y0: event.clientY, x1: event.clientX, y1: event.clientY })
+            }}
+            data-testid="hour-labels"
+          >
             {hours.slice(1).map((hour) => (
               <div
                 key={hour}
@@ -407,6 +562,7 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
             className="relative mr-6 border-l border-line"
             style={{ height: dayHeight }}
             onClick={clickEmpty}
+            ref={trackRef}
             onPointerDown={startDraw}
             onDragOver={onDragOver}
             onDragLeave={(event) => {
@@ -423,9 +579,38 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
               />
             ))}
 
+            {/* The drag-in strip: marked faintly, and clicks go through to the calendar beneath. */}
+            {/* Drag down this strip to add an activity, even beside others. */}
+            <div
+              ref={gutterRef}
+              className="group absolute inset-y-0 right-0 cursor-crosshair border-l border-dashed border-line/70 hover:bg-white/5"
+              style={{ width: DRAW_GUTTER_PX }}
+              title="Drag down here to add an activity"
+              data-testid="draw-gutter"
+            >
+              <span className="pointer-events-none sticky top-2 mt-2 block text-center text-lg leading-none text-muted group-hover:text-ink" aria-hidden>
+                +
+              </span>
+            </div>
+
+            {box ? (
+              <div
+                className="pointer-events-none fixed z-40 rounded-md border border-accent/70 bg-accent/10"
+                style={{
+                  left: Math.min(box.x0, box.x1),
+                  top: Math.min(box.y0, box.y1),
+                  width: Math.abs(box.x1 - box.x0),
+                  height: Math.abs(box.y1 - box.y0),
+                }}
+                data-testid="select-box"
+              />
+            ) : null}
+
             {placed.map(({ item, leftPct, widthPct, depth }) => {
-              const left = `calc(${leftPct}% + 1px)`
-              const width = `calc(${widthPct}% - 2px)`
+              // Activities stop short of the right edge: that strip is always free calendar, so a new
+              // activity can be dragged in at any time, even beside (or over a cancelled) one.
+              const left = `calc((100% - ${DRAW_GUTTER_PX}px) * ${leftPct / 100} + 1px)`
+              const width = `calc((100% - ${DRAW_GUTTER_PX}px) * ${widthPct / 100} - 2px)`
               if (item.kind === 'task') {
                 return (
                   <TaskChip
@@ -439,13 +624,15 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
                 )
               }
               const block = item.block
-              const selected = calendar.selectedId === block.id
+              const selected = calendar.selectedId === block.id || picked.has(block.id)
               return (
                 <BlockCard
                   key={block.id}
                   block={block}
                   parents={parentsOf(block)}
-                  top={block.startMinutes * pxPerMinute}
+                  goal={goalColor(calendar.plan, block.planItemId)}
+                  past={calendar.date < calendar.today || (isToday && block.startMinutes + block.durationMinutes <= calendar.currentMinutes)}
+                  top={(block.startMinutes + (drag?.group && picked.has(block.id) ? groupDelta : 0)) * pxPerMinute}
                   height={block.durationMinutes * pxPerMinute}
                   left={left}
                   width={width}
@@ -456,7 +643,22 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
                     block.startMinutes <= calendar.currentMinutes &&
                     calendar.currentMinutes < block.startMinutes + block.durationMinutes
                   }
-                  onSelect={() => calendar.setSelectedId(block.id)}
+                  onSelect={(toggle) => {
+                    if (dragClick.current) return
+                    if (toggle) {
+                      // ⌘-click: add it to the selection of several, or take it out. A single selected
+                      // activity joins the selection too.
+                      const next = new Set(picked)
+                      if (calendar.selectedId && calendar.selectedId !== block.id) next.add(calendar.selectedId)
+                      if (next.has(block.id)) next.delete(block.id)
+                      else next.add(block.id)
+                      calendar.setSelectedId(null)
+                      setPicked(next)
+                      return
+                    }
+                    clearPicked()
+                    if (!dragClick.current) calendar.setSelectedId(block.id)
+                  }}
                   onMoveStart={(event) => startDrag(block.id, 'move', event)}
                   onResizeStart={(event) => startDrag(block.id, 'resize', event)}
                   onToggleDone={() => calendar.toggleBlockDone(block.id)}
@@ -509,4 +711,44 @@ export function DayTimeline({ calendar, onOpenTasks, compact = false }: DayTimel
 function isEditable(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null
+}
+
+/** The activities picked with the selection box: recolour them together. Esc or Done lets go. */
+function PickedColours({
+  count,
+  planIds,
+  calendar,
+  onDone,
+}: {
+  count: number
+  planIds: string[]
+  calendar: CalendarController
+  onDone: () => void
+}) {
+  const colours = new Set(planIds.map((id) => calendar.plan.find((item) => item.id === id)?.color))
+  const shared = colours.size === 1 ? [...colours][0] : undefined
+  return (
+    <div
+      className="absolute top-24 right-6 z-[70] rounded-2xl border border-line bg-raised p-4 shadow-2xl"
+      role="dialog"
+      aria-label={`Colour ${count} selected`}
+      onPointerDown={(event) => event.stopPropagation()}
+      data-testid="picked-colours"
+    >
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <span className="text-sm font-medium">
+          {count} {count === 1 ? 'activity' : 'activities'} selected
+        </span>
+        <button
+          type="button"
+          className="rounded-full bg-accent px-3 py-1 text-sm font-medium text-accent-ink hover:opacity-90"
+          onClick={onDone}
+          data-testid="picked-done"
+        >
+          Done
+        </button>
+      </div>
+      <ColourPicker value={shared} onChange={(color) => calendar.setColors(planIds, color)} />
+    </div>
+  )
 }

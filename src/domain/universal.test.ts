@@ -102,3 +102,15 @@ describe('universal activities', () => {
     expect([length('top'), length('mid'), length('a'), length('c')]).toEqual([30, 25, 10, 5])
   })
 })
+
+describe('goal and milestone are not kept in notes', () => {
+  it('clears notes that only repeat its goal and milestone, and keeps real notes', () => {
+    const plan = [item('Work', null, 0), item('Save Money', 'Work', 0), item('Budget', 'Save Money', 0), item('Call bank', 'Save Money', 1)]
+    const copied = { ...block('Budget', 'Budget'), notes: 'Work › Save Money' }
+    const real = { ...block('Call bank', 'Call bank'), notes: 'Ask about the fee' }
+    const synced = syncUniversal({ ...base(), plan, blocks: [copied, real] })
+    expect(synced.blocks.find((entry) => entry.title === 'Budget')?.notes).toBeUndefined()
+    expect(synced.blocks.find((entry) => entry.title === 'Call bank')?.notes).toBe('Ask about the fee')
+    expect(syncUniversal(synced)).toBe(synced)
+  })
+})

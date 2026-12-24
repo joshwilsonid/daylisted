@@ -1,9 +1,9 @@
 import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { titleEmojis } from '../domain/emoji'
-import { addDaysISO, formatShortDate, parseISODate, shortClock, todayISO } from '../domain/time'
-import { childrenOf, leavesOf, levelOf, totalMinutes } from '../domain/plan'
+import { addDaysISO, parseISODate, todayISO } from '../domain/time'
+import { leavesOf, levelOf, totalMinutes } from '../domain/plan'
 import { DEFAULT_PRIORITY, PRIORITIES } from '../domain/priority'
-import { isOnCalendar, planPriority, rootOf, unscheduledChildren } from '../domain/universal'
+import { goalColor, isOnCalendar, planPriority, rootOf, unscheduledChildren } from '../domain/universal'
 import { upcomingBlocks } from '../domain/insights'
 import type { Activity, PlanItem, TimeBlock } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
@@ -184,8 +184,6 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
       }
     })
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
-  const when = (date: string, start: number) =>
-    `${date === calendar.today ? 'Today' : date === addDaysISO(calendar.today, 1) ? 'Tomorrow' : formatShortDate(date)}, ${shortClock(start)}`
 
   return (
     <section className="mt-5 flex-1" data-testid="task-lists">
@@ -248,13 +246,10 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                         durationMinutes: block.durationMinutes,
                         createdAt: block.createdAt,
                       }}
-                      detail={`Missed · ${when(block.date, block.startMinutes).replace(/^Today/, 'today')} · ${formatDuration(block.durationMinutes)}`}
                       stripe="border-status-todo"
-                      actions={[]}
                       onDone={() => calendar.setStatus(block.id, 'done')}
                       onRemove={() => calendar.setStatus(block.id, 'skipped')}
-                      time={<BlockTime calendar={calendar} block={block} />}
-                      onRename={(title) => calendar.patchBlock(block.id, { title })}
+                      onOpen={block.planItemId ? () => calendar.openDetails(block.planItemId!) : undefined}
                       removeLabel={`Cancel ${block.title}`}
                       testId={`missed-${block.title}`}
                     />
@@ -370,67 +365,33 @@ function Hint({ children }: { children: ReactNode }) {
   return <p className="px-2 pt-2 text-xs leading-5 text-muted">{children}</p>
 }
 
-interface RowAction {
-  label: string
-  title: string
-  onClick: () => void
-  accent?: boolean
-}
-
 interface ListRowProps {
   item: Activity
-  detail: string
   /** Left edge colour; green for a missed activity. */
   stripe?: string
-  actions: RowAction[]
   onRemove: () => void
   removeLabel: string
   testId: string
-  /** 1 (do first) to 10 (whenever); missed activities have none. */
-  priority?: number
-  onPriority?: (priority: number) => void
-  /** Another row dropped on this one takes this row's priority. */
-  onPrioritise?: (id: string, priority: number) => void
-  /** A time chip shown under the title. */
-  time?: ReactNode
-  /** Rename it from the row. */
-  onRename?: (title: string) => void
   /** A tick circle: I did it. */
   onDone?: () => void
+  /** Open its details card over the calendar. */
+  onOpen?: () => void
 }
 
-/** A click on the row itself, not on a button, field or menu inside it, opens or closes its details. */
-function onRowClick(toggle: () => void) {
+/** A click on the row itself, not on a button, field or menu inside it, opens its details. */
+function onRowClick(open: () => void) {
   return (event: MouseEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('button, select, input, textarea, a, [role="button"], [data-no-toggle]')) return
-    toggle()
+    open()
   }
 }
 
-/** One draggable row in Unscheduled: drag it onto the calendar to give it a time. */
-function ListRow({
-  item,
-  detail,
-  stripe = 'border-line-strong',
-  actions,
-  onRemove,
-  removeLabel,
-  testId,
-  priority,
-  onPriority,
-  onPrioritise,
-  time,
-  onRename,
-  onDone,
-}: ListRowProps) {
-  const [over, setOver] = useState(false)
-  // Just the title until clicked; a click shows when, how long, priority and actions.
-  const [details, setDetails] = useState(false)
+/** One draggable row in Unscheduled: just the title and length; click for its details, drag it onto the calendar for a time. */
+function ListRow({ item, stripe = 'border-line-strong', onRemove, removeLabel, testId, onDone, onOpen }: ListRowProps) {
   return (
     <li
       draggable
-      onClick={onRowClick(() => setDetails(!details))}
-      aria-expanded={details}
+      onClick={onOpen ? onRowClick(onOpen) : undefined}
       onDragStart={(event) => {
         activityDrag.current = item
         event.dataTransfer.setData(ACTIVITY_MIME, item.id)
@@ -440,51 +401,12 @@ function ListRow({
       onDragEnd={() => {
         activityDrag.current = null
       }}
-      onDragOver={(event) => {
-        if (priority === undefined || !onPriority || !event.dataTransfer.types.includes(ACTIVITY_MIME)) return
-        if (activityDrag.current?.id === item.id) return
-        event.preventDefault()
-        event.stopPropagation()
-        event.dataTransfer.dropEffect = 'move'
-        setOver(true)
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(event) => {
-        setOver(false)
-        const id = event.dataTransfer.getData(ACTIVITY_MIME)
-        if (priority === undefined || !onPrioritise || !id || id === item.id) return
-        event.preventDefault()
-        event.stopPropagation()
-        // Dropping one row on another gives it that row's priority.
-        onPrioritise(id, priority)
-      }}
-      className={`group flex cursor-pointer items-center gap-1 rounded-lg border-l-4 bg-raised py-2 pr-1.5 pl-2.5 active:cursor-grabbing ${stripe} ${
-        over ? 'ring-2 ring-accent' : ''
-      }`}
-      data-priority={priority}
+      className={`group flex cursor-pointer items-center gap-1 rounded-lg border-l-4 bg-raised py-2 pr-1.5 pl-2.5 active:cursor-grabbing ${stripe}`}
       data-testid={testId}
     >
       <span className="mr-1 text-muted" aria-hidden>
         ⋮⋮
       </span>
-      {details && priority !== undefined && onPriority ? (
-        <select
-          className={`mr-1 shrink-0 appearance-none rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
-            priority === 1 ? 'bg-accent text-accent-ink' : priority <= 3 ? 'bg-surface text-ink' : 'border border-line text-muted'
-          }`}
-          value={priority}
-          onChange={(event) => onPriority(Number(event.target.value))}
-          aria-label={`Priority of ${item.title}`}
-          title="Priority: 1 is do first, 10 is whenever"
-          data-testid={`priority-${item.title}`}
-        >
-          {PRIORITIES.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </select>
-      ) : null}
       {onDone ? (
         <button
           type="button"
@@ -497,35 +419,13 @@ function ListRow({
           ✓
         </button>
       ) : null}
-      <div className="min-w-0 flex-1">
-        {onRename ? (
-          <EditableTitle title={item.title} onSave={onRename} editable={details} />
-        ) : (
-          <div className="truncate text-sm">
-            <span className="mr-1" aria-hidden="true">
-              {titleEmojis(item.title)}
-            </span>
-            {item.title}
-          </div>
-        )}
-        {details ? (
-          <>
-            <div className="truncate text-[11px] text-muted">{detail}</div>
-            {time ? <div className="mt-0.5">{time}</div> : null}
-          </>
-        ) : null}
+      <div className="min-w-0 flex-1 truncate text-sm">
+        <span className="mr-1" aria-hidden="true">
+          {titleEmojis(item.title)}
+        </span>
+        {item.title}
       </div>
-      {(details ? actions : []).map((action) => (
-        <button
-          key={action.label}
-          type="button"
-          className={`rounded-full px-2 py-1 text-xs hover:bg-surface ${action.accent ? 'text-accent' : 'text-muted hover:text-ink'}`}
-          onClick={action.onClick}
-          title={action.title}
-        >
-          {action.label}
-        </button>
-      ))}
+      <RowLength minutes={item.durationMinutes} />
       <button
         type="button"
         className="grid h-6 w-6 place-items-center rounded-full text-muted opacity-0 group-hover:opacity-100 hover:bg-surface focus:opacity-100"
@@ -536,6 +436,22 @@ function ListRow({
         ×
       </button>
     </li>
+  )
+}
+
+/** A row's length, short: 20m, 1h, 1h 20m. */
+function shortLength(minutes: number): string {
+  if (minutes < 60) return `${minutes}m`
+  const rest = minutes % 60
+  return rest ? `${Math.floor(minutes / 60)}h ${rest}m` : `${minutes / 60}h`
+}
+
+/** The length at the right of a closed row; open, the time chip shows it. */
+function RowLength({ minutes }: { minutes: number }) {
+  return (
+    <span className="shrink-0 pl-2 text-xs text-muted tabular-nums" data-testid="row-length">
+      {shortLength(minutes)}
+    </span>
   )
 }
 
@@ -754,20 +670,18 @@ function PlanListRow({
     localStorage.setItem(DO_OPEN_KEY, JSON.stringify(next ? [...others, item.id] : others))
   }
   const [over, setOver] = useState(false)
-  // Just the title until clicked; a click shows its tier, length, priority and what's left to schedule.
-  const [details, setDetails] = useState(false)
   const children = unscheduledChildren(calendar.plan, calendar.data.blocks, item.id)
   const waiting = leavesOf(calendar.plan, item.id).filter((leaf) => !isOnCalendar(calendar.data.blocks, leaf.id))
-  // Dragging schedules only the steps still waiting; the chip shows the tier's full length.
+  // Dragging schedules only the steps still waiting; the row shows the tier's full length.
   const minutes = waiting.reduce((sum, leaf) => sum + leaf.durationMinutes, 0)
   const total = totalMinutes(calendar.plan, item.id)
-  const allSteps = childrenOf(calendar.plan, item.id).length
+  const goal = goalColor(calendar.plan, item.id)
   return (
     <li data-testid={`unscheduled-${item.title}`} className={level === 1 ? 'pt-2 first:pt-0' : ''}>
       <div
         draggable
-        onClick={onRowClick(() => setDetails(!details))}
-        aria-expanded={details}
+        // Just the title and length; a click opens its details card over the calendar.
+        onClick={onRowClick(() => calendar.openDetails(item.id))}
         onDragStart={(event) => {
           event.stopPropagation()
           planDrag.current = {
@@ -803,7 +717,7 @@ function PlanListRow({
         className={`group flex cursor-pointer items-center gap-1 rounded-lg py-1.5 pr-1.5 pl-2 active:cursor-grabbing ${tierRowClass(level)} ${
           over ? 'ring-2 ring-accent' : ''
         }`}
-        style={{ marginLeft: (level - 1) * TIER_INDENT }}
+        style={{ marginLeft: (level - 1) * TIER_INDENT, ...(goal ? { borderLeftColor: goal } : {}) }}
         data-priority={rootPriority}
         data-level={level}
       >
@@ -821,44 +735,13 @@ function PlanListRow({
             ⋮⋮
           </span>
         )}
-        {details && level === 1 ? (
-          <select
-            className={`mr-0.5 shrink-0 appearance-none rounded-full px-2 py-0.5 text-center text-xs font-semibold tabular-nums ${
-              rootPriority === 1 ? 'bg-accent text-accent-ink' : rootPriority <= 3 ? 'bg-surface text-ink' : 'border border-line text-muted'
-            }`}
-            value={rootPriority}
-            onChange={(event) => calendar.setPlanPriority(item.id, Number(event.target.value))}
-            aria-label={`Priority of ${item.title}`}
-            title="Priority: 1 is do first, 10 is whenever"
-            data-testid={`priority-${item.title}`}
-          >
-            {PRIORITIES.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <EditableTitle title={item.title} onSave={(title) => calendar.editPlanItem(item.id, { title })} editable={details} />
-          {details ? (
-            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted">
-              <TierBadge level={level} />
-              <TimeEditor
-                date={null}
-                startMinutes={null}
-                durationMinutes={total}
-                lengthEditable={allSteps === 0}
-                today={calendar.today}
-                defaultDate={calendar.date}
-                onTime={(day, start) => calendar.setPlanItemTime(item.id, day, start)}
-                onLength={(value) => calendar.editPlanItem(item.id, { durationMinutes: value })}
-                testId={`unscheduled-time-${item.title}`}
-              />
-              {allSteps ? <span className="truncate">{waiting.length} to schedule</span> : null}
-            </div>
-          ) : null}
+        <div className="min-w-0 flex-1 truncate text-sm">
+          <span className="mr-1" aria-hidden="true">
+            {titleEmojis(item.title)}
+          </span>
+          {item.title}
         </div>
+        <RowLength minutes={total} />
         <button
           type="button"
           className="grid h-6 w-6 place-items-center rounded-full text-muted opacity-0 group-hover:opacity-100 hover:bg-surface focus:opacity-100"
@@ -880,6 +763,9 @@ function PlanListRow({
   )
 }
 
+const repeatOf = (calendar: CalendarController, block: TimeBlock) =>
+  (block.planItemId ? calendar.plan.find((item) => item.id === block.planItemId)?.repeat?.rule : undefined) ?? null
+
 /** The time chip for something already on the calendar: move it, resize it, or take it off. */
 function BlockTime({ calendar, block, now = false }: { calendar: CalendarController; block: TimeBlock; now?: boolean }) {
   return (
@@ -893,6 +779,8 @@ function BlockTime({ calendar, block, now = false }: { calendar: CalendarControl
       onTime={(day, start) => calendar.moveBlock(block.id, { date: day, startMinutes: start })}
       onLength={(minutes) => calendar.resizeBlock(block.id, minutes)}
       onClear={() => calendar.unscheduleBlock(block.id)}
+      repeat={repeatOf(calendar, block)}
+      onRepeat={block.planItemId ? (rule) => calendar.setPlanRepeat(block.planItemId!, rule, block.date) : undefined}
       testId={`block-time-${block.title}`}
     />
   )

@@ -145,12 +145,15 @@ export function missedBlocks(
   today: string,
   nowMinutes: number,
   lookbackDays = MISSED_LOOKBACK_DAYS,
+  /** Activities that repeat: a repeat from an earlier day isn't missed, the next one takes its place. */
+  repeating: ReadonlySet<string> = new Set(),
 ): TimeBlock[] {
   const earliest = addDaysISO(today, -lookbackDays)
   return blocks
     .filter(
       (block) =>
         block.track === 'planned' &&
+        !(block.date < today && block.planItemId && repeating.has(block.planItemId)) &&
         (block.status === 'open' || block.status === 'in_progress') &&
         block.date >= earliest &&
         (block.date < today || (block.date === today && block.startMinutes + block.durationMinutes <= nowMinutes)),
@@ -162,8 +165,16 @@ export function missedBlocks(
 export const UPCOMING_DAYS = 14
 
 /** Planned activities not done yet that haven't ended, from now to `days` ahead, soonest first. */
-export function upcomingBlocks(blocks: TimeBlock[], today: string, nowMinutes: number, days = UPCOMING_DAYS): TimeBlock[] {
+export function upcomingBlocks(
+  blocks: TimeBlock[],
+  today: string,
+  nowMinutes: number,
+  days = UPCOMING_DAYS,
+  /** Activities that repeat show only their next one. */
+  repeating: ReadonlySet<string> = new Set(),
+): TimeBlock[] {
   const last = addDaysISO(today, days)
+  const seen = new Set<string>()
   return blocks
     .filter(
       (block) =>
@@ -173,6 +184,12 @@ export function upcomingBlocks(blocks: TimeBlock[], today: string, nowMinutes: n
         (block.date > today || (block.date === today && block.startMinutes + block.durationMinutes > nowMinutes)),
     )
     .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+    .filter((block) => {
+      if (!block.planItemId || !repeating.has(block.planItemId)) return true
+      if (seen.has(block.planItemId)) return false
+      seen.add(block.planItemId)
+      return true
+    })
 }
 
 export interface GoalProgress {

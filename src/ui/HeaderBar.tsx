@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toICS } from '../domain/ics'
 import { addDaysISO, parseISODate, weekStart } from '../domain/time'
 import { parseBackup } from '../storage/localStorageAdapter'
-import type { DayFit, ZoomLevel } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 
 export type AppMode = 'day' | 'plan' | 'tasks' | 'reflect'
@@ -54,7 +53,7 @@ export function HeaderBar({ calendar, mode, onModeChange, onToggleSidebar, onHel
       <div className="flex min-w-0 items-center gap-2 [&>*]:shrink-0 [&>h1]:shrink">
         <button
           type="button"
-          className="grid h-11 w-11 place-items-center rounded-full text-ink hover:bg-raised"
+          className={`${mode === 'day' ? 'grid' : 'hidden'} h-11 w-11 place-items-center rounded-full text-ink hover:bg-raised`}
           onClick={onToggleSidebar}
           aria-label="Toggle sidebar"
           data-testid="toggle-sidebar"
@@ -147,17 +146,6 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  // Zoom steps, most zoomed out first: the whole day, three-quarters of it, then the four zoom levels.
-  const steps: (DayFit | ZoomLevel)[] = ['whole', 'threeQuarters', 0, 1, 2, 3]
-  const settings = calendar.data.settings
-  const current = steps.indexOf(settings.fit ?? (settings.wholeDay ? 'whole' : settings.zoom))
-  const goTo = (index: number) => {
-    const step = steps[Math.max(0, Math.min(steps.length - 1, index))]
-    if (typeof step === 'number') calendar.setZoom(step)
-    else calendar.setFit(step)
-  }
-  const stepLabel = (step: DayFit | ZoomLevel) => (step === 'whole' ? 'Whole day' : step === 'threeQuarters' ? '¾ day' : String(step + 1))
-
   useEffect(() => {
     if (!open) return
     const close = (event: PointerEvent) => {
@@ -174,32 +162,6 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
       </IconButton>
       {open ? (
         <div className="absolute top-12 right-0 z-[90] w-64 rounded-2xl border border-line bg-raised p-3 text-sm shadow-2xl">
-          <div className="flex items-center justify-between py-1.5">
-            <span>Zoom</span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className="h-7 w-7 rounded-full border border-line disabled:opacity-40"
-                onClick={() => goTo(current - 1)}
-                disabled={current === 0}
-                aria-label="Zoom out"
-              >
-                −
-              </button>
-              <span className="min-w-[4.5rem] text-center text-xs text-muted" data-testid="zoom-level">
-                {stepLabel(steps[current])}
-              </span>
-              <button
-                type="button"
-                className="h-7 w-7 rounded-full border border-line disabled:opacity-40"
-                onClick={() => goTo(current + 1)}
-                disabled={current === steps.length - 1}
-                aria-label="Zoom in"
-              >
-                +
-              </button>
-            </div>
-          </div>
           <label className="flex items-center justify-between py-1.5">
             <span>Reminders</span>
             <input

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useCalendar } from './state/useCalendar'
 import { AgentBar } from './ui/AgentBar'
-import { BlockEditor } from './ui/BlockEditor'
 import { DayTimeline } from './ui/DayTimeline'
+import { DetailsCard } from './ui/DetailsCard'
+import { PlanDetails } from './ui/PlanDetails'
 import { HeaderBar, type AppMode } from './ui/HeaderBar'
 import { PlanPanel } from './ui/PlanPanel'
 import { ReflectionPanel } from './ui/ReflectionPanel'
@@ -18,7 +19,8 @@ const PLAN_TAB_KEY = 'daylisted.planTab'
 const WEEK_KEY = 'daylisted.view'
 export default function App() {
   const calendar = useCalendar()
-  const [mode, setMode] = useState<AppMode>('plan')
+  // Opens on Do: today's calendar is where the day happens.
+  const [mode, setMode] = useState<AppMode>('day')
   useClipboard(calendar, mode)
   // Shown once on a first visit; after that from ? or the ? button.
   const [helpOpen, setHelpOpen] = useState(() => localStorage.getItem(SEEN_HELP_KEY) === null)
@@ -33,13 +35,9 @@ export default function App() {
   }
   useShortcuts(calendar, mode, setMode, () => setHelpOpen((open) => !open), week, () => setWeek(!week))
   // Open on a wide screen; on a phone-sized one it's a drawer, closed until the menu button opens it.
+  // Only Do has the sidebar; Plan and Reflect use the full width, with the assistant below.
+  const noSidebar = mode !== 'day'
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches)
-  // In the Plan, the calendar beside it can be folded away for the full width; remembered between visits.
-  const [planCalendarOpen, setPlanCalendarOpen] = useState(() => localStorage.getItem('daylisted.planCalendar') !== 'closed')
-  function togglePlanCalendar(open: boolean) {
-    setPlanCalendarOpen(open)
-    localStorage.setItem('daylisted.planCalendar', open ? 'open' : 'closed')
-  }
 
   // Plan holds goals and, on its own tab, repeating tasks (a task on the calendar opens that tab).
   const [planTab, setPlanTab] = useState<'goals' | 'repeating'>(() =>
@@ -64,7 +62,7 @@ export default function App() {
       <HeaderBar calendar={calendar} mode={mode} onModeChange={changeMode} onToggleSidebar={() => setSidebarOpen((open) => !open)} onHelp={() => setHelpOpen((open) => !open)} week={week} onWeekChange={setWeek} />
       <div className="flex min-h-0 flex-1">
         {/* Plan already shows everything in its tiers, so it gets the whole width; the chat moves below. */}
-        {sidebarOpen && mode !== 'plan' ? (
+        {sidebarOpen && !noSidebar ? (
           <>
             {/* Behind the drawer on a narrow screen: a tap outside closes it. */}
             <button
@@ -85,26 +83,25 @@ export default function App() {
         ) : null}
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className={`relative mr-3 mb-3 flex ${mode === 'plan' ? 'ml-3' : ''} min-h-0 flex-1 flex-col overflow-hidden rounded-[28px] bg-surface`}>
+          <main className={`relative mr-3 mb-3 flex ${noSidebar ? 'ml-3' : ''} min-h-0 flex-1 flex-col overflow-hidden rounded-[28px] bg-surface`}>
             {mode === 'day' && week ? (
-              <WeekView
-                calendar={calendar}
-                onOpenDay={(iso) => {
-                  calendar.setDate(iso)
-                  setWeek(false)
-                }}
-              />
+              <>
+                <WeekView
+                  calendar={calendar}
+                  onOpenDay={(iso) => {
+                    calendar.setDate(iso)
+                    setWeek(false)
+                  }}
+                />
+                <DetailsCard calendar={calendar} />
+              </>
             ) : mode === 'day' ? (
               <>
                 <DayTimeline calendar={calendar} onOpenTasks={() => changeMode('tasks')} />
-                {calendar.selected ? (
-                  <div className="absolute top-4 right-4 z-[60] max-h-[calc(100%-2rem)] w-[min(100%-2rem,22rem)] overflow-auto rounded-2xl shadow-2xl">
-                    <BlockEditor calendar={calendar} />
-                  </div>
-                ) : null}
+                <DetailsCard calendar={calendar} />
               </>
             ) : mode === 'plan' ? (
-              // The calendar stays beside the Plan so its tiers can be dragged straight onto a time.
+              // The Plan, with the details of the picked activity beside it.
               <div className="flex min-h-0 flex-1">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                   <div className="flex gap-1 border-b border-line bg-surface px-6 pt-3 pb-2" role="tablist" aria-label="Plan">
@@ -138,43 +135,18 @@ export default function App() {
                     </div>
                   )}
                 </div>
-                {planCalendarOpen ? (
-                  <div
-                    className="relative hidden min-h-0 w-[min(42%,34rem)] shrink-0 flex-col border-l border-line md:flex"
-                    data-testid="plan-calendar"
-                  >
-                    <button
-                      type="button"
-                      className="absolute top-3 left-3 z-[61] grid h-8 w-8 place-items-center rounded-full border border-line bg-surface text-muted hover:bg-raised hover:text-ink"
-                      onClick={() => togglePlanCalendar(false)}
-                      aria-label="Hide the calendar"
-                      title="Hide the calendar for more room"
-                      data-testid="plan-calendar-close"
-                    >
-                      ›
-                    </button>
-                    <DayTimeline calendar={calendar} onOpenTasks={() => changeMode('tasks')} compact />
-                    {calendar.selected ? (
-                      <div className="absolute top-4 right-4 z-[60] max-h-[calc(100%-2rem)] w-[min(100%-2rem,22rem)] overflow-auto rounded-2xl shadow-2xl">
-                        <BlockEditor calendar={calendar} />
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="flex w-11 shrink-0 flex-col items-center gap-3 border-l border-line pt-4 text-muted hover:bg-raised hover:text-ink"
-                    onClick={() => togglePlanCalendar(true)}
-                    // Dragging a row over the folded calendar opens it, so it can be dropped on a time.
-                    onDragEnter={() => togglePlanCalendar(true)}
-                    aria-label="Show the calendar"
-                    title="Show the calendar (or drag a row here)"
-                    data-testid="plan-calendar-open"
-                  >
-                    <span aria-hidden>‹</span>
-                    <span className="text-xs tracking-wide [writing-mode:vertical-rl]">Calendar</span>
-                  </button>
-                )}
+                {/* Beside the Plan: the details of the activity you clicked. */}
+                <aside
+                  className="hidden min-h-0 w-[min(38%,26rem)] shrink-0 flex-col border-l border-line md:flex"
+                  aria-label="Details"
+                  data-testid="plan-details-panel"
+                >
+                  <PlanDetails
+                    calendar={calendar}
+                    itemId={calendar.plan.filter((item) => calendar.planPicked.has(item.id)).at(-1)?.id ?? null}
+                    onPick={(id) => calendar.setPlanPicked(new Set([id]))}
+                  />
+                </aside>
               </div>
             ) : mode === 'tasks' ? (
               <TasksPanel calendar={calendar} />
@@ -182,7 +154,7 @@ export default function App() {
               <ReflectionPanel calendar={calendar} />
             )}
           </main>
-          {mode === 'plan' ? (
+          {noSidebar ? (
             <div className="mx-auto mb-3 w-full max-w-3xl shrink-0 px-3" data-testid="plan-chat">
               <AgentBar calendar={calendar} />
             </div>
@@ -234,7 +206,7 @@ export default function App() {
       ) : null}
       {calendar.toast ? (
         <div
-          className={`fixed ${mode === 'plan' ? 'bottom-32' : 'bottom-6'} left-1/2 z-[70] flex -translate-x-1/2 items-center rounded-lg bg-ink px-4 py-3 text-sm text-on-light shadow-2xl`}
+          className={`fixed ${noSidebar ? 'bottom-32' : 'bottom-6'} left-1/2 z-[70] flex -translate-x-1/2 items-center rounded-lg bg-ink px-4 py-3 text-sm text-on-light shadow-2xl`}
           data-testid="toast"
         >
           {calendar.toast.text}

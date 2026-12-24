@@ -56,6 +56,14 @@ export function useShortcuts(
         case 'T':
           calendar.goToday()
           break
+        case '-':
+        case '_':
+          calendar.zoomBy(-1)
+          break
+        case '=':
+        case '+':
+          calendar.zoomBy(1)
+          break
         case 'ArrowLeft':
         case 'ArrowRight':
           if (busy) return
@@ -105,6 +113,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
       ['T', 'Today'],
       ['← →', 'Previous / next day (week in the week view)'],
       ['W', 'Day / week view'],
+      ['− · =', 'Zoom out / in (or pinch the calendar)'],
       ['N', 'Add something new'],
       ['P', 'Plan my day'],
       ['/', 'Chat (search in Plan)'],

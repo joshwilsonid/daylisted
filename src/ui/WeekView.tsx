@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { addDaysISO, formatHourLabel, parseISODate, shortRange, snapTo, weekStart } from '../domain/time'
 import { DAY_MINUTES, MIN_DURATION, type TimeBlock } from '../domain/types'
+import { goalColor } from '../domain/universal'
+import { activityFill } from './goalFill'
 import type { CalendarController } from '../state/useCalendar'
 import { PLAN_MIME, planDrag } from './planDrag'
 
@@ -108,6 +110,8 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
                     block={block}
                     top={(block.startMinutes - earliest) * PX_PER_MINUTE}
                     now={iso === calendar.today ? calendar.currentMinutes : null}
+                    goal={goalColor(calendar.plan, block.planItemId)}
+                    past={iso < calendar.today || (iso === calendar.today && block.startMinutes + block.durationMinutes <= calendar.currentMinutes)}
                     onOpen={() => {
                       onOpenDay(iso)
                       calendar.setSelectedId(block.id)
@@ -137,19 +141,42 @@ export function WeekView({ calendar, onOpenDay }: { calendar: CalendarController
   )
 }
 
-function WeekBlock({ block, top, now, onOpen }: { block: TimeBlock; top: number; now: number | null; onOpen: () => void }) {
+function WeekBlock({
+  block,
+  top,
+  now,
+  onOpen,
+  goal,
+  past,
+}: {
+  block: TimeBlock
+  top: number
+  now: number | null
+  onOpen: () => void
+  goal?: string
+  /** Its time has gone (an earlier day, or earlier today). */
+  past: boolean
+}) {
   const done = block.status === 'done'
   const running = !done && now !== null && block.startMinutes <= now && now < block.startMinutes + block.durationMinutes
-  const tone = done ? 'bg-status-done text-on-light' : running ? 'bg-status-doing text-on-light' : 'bg-status-todo text-on-light'
+  // Goal colour fill (as in the day view); status marked on top: faded done, amber now, striped missed.
+  const missed = block.track === 'planned' && block.status === 'open' && !running && past
+  const cancelled = block.status === 'skipped'
+  const tone = cancelled ? 'border-dashed border-line-strong text-muted line-through opacity-70' : running ? 'ring-2 ring-inset ring-status-doing' : done ? 'opacity-55' : ''
   const height = Math.max(block.durationMinutes * PX_PER_MINUTE, 12)
   return (
     <button
       type="button"
       className={`absolute inset-x-0.5 overflow-hidden rounded-md border border-surface px-1 text-left ${tone}`}
-      style={{ top, height }}
+      style={{
+        top,
+        height,
+        ...(cancelled ? {} : activityFill(goal)),
+        ...(missed ? { backgroundImage: 'repeating-linear-gradient(135deg, rgba(0,0,0,0.28) 0 6px, transparent 6px 12px)' } : {}),
+      }}
       onClick={onOpen}
       title={`${block.title} · ${shortRange(block.startMinutes, block.durationMinutes)}`}
-      aria-label={`${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${done ? 'done' : 'not done'}`}
+      aria-label={`${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${done ? 'done' : cancelled ? 'cancelled' : missed ? 'missed' : 'not done'}`}
       data-testid={`week-block-${block.title}`}
     >
       <span className="block truncate text-[11px] leading-[13px] font-medium">{block.title}</span>

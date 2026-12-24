@@ -43,8 +43,8 @@ export function waitingSteps(plan: PlanItem[], blocks: TimeBlock[], id: string):
   return { steps: waiting.filter((leaf) => calendarReady(plan, leaf)), needSteps: waiting.filter((leaf) => !calendarReady(plan, leaf)) }
 }
 
-function stepBlock(plan: PlanItem[], leaf: PlanItem, date: string, start: number, now: Date): TimeBlock {
-  const path = pathOf(plan, leaf.id)
+function stepBlock(leaf: PlanItem, date: string, start: number, now: Date): TimeBlock {
+  // What it is part of comes from the Plan (shown as Part of), not copied into its notes.
   return createBlock(
     {
       date,
@@ -53,7 +53,6 @@ function stepBlock(plan: PlanItem[], leaf: PlanItem, date: string, start: number
       startMinutes: start,
       durationMinutes: leaf.durationMinutes,
       planItemId: leaf.id,
-      notes: path.length ? path.join(' › ') : undefined,
       source: 'manual',
       exact: true,
     },
@@ -62,11 +61,11 @@ function stepBlock(plan: PlanItem[], leaf: PlanItem, date: string, start: number
 }
 
 /** Put steps on the calendar one after another from `start`, making room as anything added does. */
-export function placeSteps(blocks: TimeBlock[], plan: PlanItem[], steps: PlanItem[], date: string, start: number, now = new Date()): TimeBlock[] {
+export function placeSteps(blocks: TimeBlock[], steps: PlanItem[], date: string, start: number, now = new Date()): TimeBlock[] {
   let next = blocks
   let at = start
   for (const leaf of steps) {
-    const block = stepBlock(plan, leaf, date, at, now)
+    const block = stepBlock(leaf, date, at, now)
     next = [...makeRoom(next, block, now).blocks, block]
     at += leaf.durationMinutes
   }
@@ -140,7 +139,7 @@ export function planDay(blocks: TimeBlock[], plan: PlanItem[], date: string, now
       }
       const gap = gaps[at]
       const start = Math.max(gap.start, after)
-      const block = stepBlock(plan, leaf, date, start, now)
+      const block = stepBlock(leaf, date, start, now)
       next = [...next, block]
       placed.push(block)
       after = start + leaf.durationMinutes
@@ -240,9 +239,20 @@ export function putOff(blocks: TimeBlock[], id: string, now = new Date()): PutOf
 /** An item's unfinished planned slots (its own, or its steps'), earliest first. */
 export function liveSlots(blocks: TimeBlock[], plan: PlanItem[], id: string): TimeBlock[] {
   const ids = new Set(subtreeIds(plan, id))
-  return blocks
-    .filter((block) => block.planItemId && ids.has(block.planItemId) && isOpenPlan(block))
-    .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+  const repeating = new Set(plan.filter((item) => item.repeat && ids.has(item.id)).map((item) => item.id))
+  const seen = new Set<string>()
+  return (
+    blocks
+      .filter((block) => block.planItemId && ids.has(block.planItemId) && isOpenPlan(block))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)
+      // Moving something that repeats moves only its next one; the others keep their days.
+      .filter((block) => {
+        if (!repeating.has(block.planItemId!)) return true
+        if (seen.has(block.planItemId!)) return false
+        seen.add(block.planItemId!)
+        return true
+      })
+  )
 }
 
 /**

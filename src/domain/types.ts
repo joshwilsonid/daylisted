@@ -1,4 +1,4 @@
-import type { RecurringTask } from './tasks'
+import type { Recurrence, RecurringTask } from './tasks'
 
 export type Track = 'planned' | 'actual'
 
@@ -23,6 +23,9 @@ export type DayFit = 'whole' | 'threeQuarters'
 /** Hours that fill the window at each fit. */
 export const FIT_HOURS: Record<DayFit, number> = { whole: 24, threeQuarters: 18 }
 
+/** Zoom steps, most zoomed out first: the whole day, three-quarters of it, then the four zoom levels. */
+export const ZOOM_STEPS: readonly (DayFit | 0 | 1 | 2 | 3)[] = ['whole', 'threeQuarters', 0, 1, 2, 3]
+
 export type BlockSource = 'manual' | 'parser' | 'coach' | 'sample' | 'log' | 'assistant'
 
 export interface TimeBlock {
@@ -46,6 +49,8 @@ export interface TimeBlock {
   overrunMinutes?: number
   /** Times it was moved for you: missed and rescheduled, or put off with Not now (for Reflect). */
   moves?: number
+  /** Put there by its activity's repeat rule (not placed by hand). */
+  repeated?: boolean
 }
 
 export interface FinishedEarly {
@@ -163,4 +168,14 @@ export interface PlanItem {
    * is deleted. 'plan' (or missing): made in the Plan or list, and stays until removed there.
    */
   origin?: 'plan' | 'calendar'
+  /** Repeats on the calendar: the rule, the day it counts from, and how far ahead repeats are filled in. */
+  repeat?: PlanRepeat
+  /** Its colour (hex). Anything without one takes its milestone's, then its goal's. */
+  color?: string
+}
+
+export interface PlanRepeat {
+  rule: Recurrence
+  startDate: string
+  filledThrough: string
 }
