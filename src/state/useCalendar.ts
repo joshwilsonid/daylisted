@@ -1427,14 +1427,17 @@ export function useCalendar() {
    * was a one-off made on the calendar and has nothing else left (no other sessions, no steps).
    */
   const linkBlockToStep = useCallback(
-    (blockId: string, stepId: string, made?: PlanItem) => {
+    (blockId: string, stepId: string, made?: PlanItem, instead: string[] = []) => {
       update((current) => {
         // `made` is a step being created in the same change, so one undo takes both back.
         const plan = made ? [...(current.plan ?? []), made] : (current.plan ?? [])
         const block = current.blocks.find((entry) => entry.id === blockId)
         const step = plan.find((item) => item.id === stepId)
         if (!block || !step || block.planItemId === stepId) return current
-        const blocks = current.blocks.map((entry) => (entry.id === blockId ? touchBlock(entry, { planItemId: stepId, title: step.title }) : entry))
+        // `instead`: missed slots of that step, which this one takes the place of.
+        const blocks = current.blocks
+          .filter((entry) => !instead.includes(entry.id))
+          .map((entry) => (entry.id === blockId ? touchBlock(entry, { planItemId: stepId, title: step.title }) : entry))
         const old = plan.find((item) => item.id === block.planItemId)
         const orphan =
           old &&
@@ -1448,6 +1451,12 @@ export function useCalendar() {
   )
 
   /** Name a new step in a milestone and make this calendar activity a session of it (or of the step already called that). */
+  /** This activity is one waiting in Unscheduled: it takes its name and place, and keeps its own time. */
+  const fillFromUnscheduled = useCallback(
+    (blockId: string, itemId: string) =>
+      linkBlockToStep(blockId, itemId, undefined, missed.filter((block) => block.planItemId === itemId && block.id !== blockId).map((block) => block.id)),
+    [linkBlockToStep, missed],
+  )
   const linkBlockToNewStep = useCallback(
     (blockId: string, milestoneId: string, title: string) => {
       const name = title.trim()
@@ -2093,6 +2102,7 @@ export function useCalendar() {
     setColors,
     linkBlockToStep,
     linkBlockToNewStep,
+    fillFromUnscheduled,
     breakDownPlanItem,
     scheduleActivity,
     toggleBlockDone,

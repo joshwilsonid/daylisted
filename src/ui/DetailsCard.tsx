@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { isUnnamed } from '../domain/suggest'
 import type { CalendarController } from '../state/useCalendar'
 import { PlanDetails } from './PlanDetails'
 
@@ -15,8 +16,14 @@ export function DetailsCard({ calendar, onRepeatInPlan }: { calendar: CalendarCo
   // rather than pressing whatever was clicked to open it.
   const dialog = useRef<HTMLDivElement>(null)
   const showing = block?.id ?? itemId
+  const unnamed = block ? isUnnamed(block.title) : false
   useEffect(() => {
-    if (showing) dialog.current?.focus({ preventScroll: true })
+    if (!showing) return
+    // Just added and not named yet: straight to its name.
+    const name = unnamed ? dialog.current?.querySelector<HTMLElement>('[data-testid="plan-details-title"]') : null
+    ;(name ?? dialog.current)?.focus({ preventScroll: true })
+    // Only when the card opens or shows another activity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showing])
   const close = () => {
     setSelectedId(null)

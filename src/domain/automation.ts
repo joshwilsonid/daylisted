@@ -5,6 +5,7 @@ import { DEFAULT_PRIORITY } from './priority'
 import { setRepeat } from './repeat'
 import { DAY_END, DAY_START, freeGaps, pathOf, planDay, planningStart } from './scheduling'
 import type { Recurrence } from './tasks'
+import { isUnnamed } from './suggest'
 import { addDaysISO, formatShortDate, nowMinutes, parseISODate, shortClock, todayISO } from './time'
 import { MAX_PLAN_LEVEL, type AppData, type TimeBlock } from './types'
 import { planPriority, rootOf } from './universal'
@@ -18,7 +19,6 @@ export interface Automation {
 
 const norm = (title: string) => title.trim().toLowerCase()
 /** Names the app gives before you do: they say nothing about what it is. */
-const UNNAMED = new Set(['', 'new activity', 'logged activity', 'activity'])
 
 export const colourKey = (goalId: string) => `colour:${goalId}`
 export const repeatKey = (title: string) => `repeat:${norm(title)}`
@@ -53,7 +53,7 @@ export function fileByTitle(data: AppData, done: ReadonlySet<string>): Automatio
     data.blocks.reduce((latest, block) => (block.planItemId === id && block.date > latest ? block.date : latest), '')
   for (const item of childrenOf(plan, null)) {
     const key = `file:${item.id}`
-    if (item.origin !== 'calendar' || item.repeat || done.has(key) || UNNAMED.has(norm(item.title))) continue
+    if (item.origin !== 'calendar' || item.repeat || done.has(key) || isUnnamed(item.title)) continue
     if (childrenOf(plan, item.id).length > 0) continue
     const [match] = plan
       .filter((step) => step.id !== item.id && step.parentId && !step.repeat && norm(step.title) === norm(item.title) && levelOf(plan, step.id) === MAX_PLAN_LEVEL)
@@ -96,7 +96,7 @@ export function repeatHabits(data: AppData, done: ReadonlySet<string>, now = new
   const repeating = new Set(plan.filter((item) => item.repeat).map((item) => norm(item.title)))
   for (const block of data.blocks) {
     const title = norm(block.title)
-    if (block.date !== today || block.status !== 'done' || UNNAMED.has(title) || repeating.has(title) || done.has(repeatKey(title))) continue
+    if (block.date !== today || block.status !== 'done' || isUnnamed(title) || repeating.has(title) || done.has(repeatKey(title))) continue
     const item = plan.find((entry) => entry.id === block.planItemId)
     if (!item || childrenOf(plan, item.id).length > 0 || plan.some((entry) => entry.id === item.parentId && entry.ordered)) continue
     // Already planned again by hand: leave it to them.

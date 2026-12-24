@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { titleEmojis } from '../domain/emoji'
 import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, subtreeIds, totalMinutes, waitingOn } from '../domain/plan'
 import { PRIORITIES, PRIORITY_HINT } from '../domain/priority'
+import { isUnnamed, suggestUnscheduled, type Suggestion } from '../domain/suggest'
 import { addDaysISO, formatShortDate, shortClock } from '../domain/time'
 import type { PlanItem, TimeBlock } from '../domain/types'
 import { isFixed, isUnfinishedPlan } from '../domain/blocks'
@@ -88,6 +89,8 @@ export function PlanDetails({
     <TitleField
       key={title}
       title={title}
+      suggest={block ? (text) => suggestUnscheduled(plan, blocks, calendar.missed.filter((entry) => entry.id !== block.id), text, item?.id) : undefined}
+      onPick={block ? (id) => calendar.fillFromUnscheduled(block.id, id) : undefined}
       onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }, block?.id) : calendar.patchBlock(block!.id, { title: next }))}
     />
   )
@@ -402,16 +405,45 @@ function lengthLabel(minutes: number): string {
   return rest ? `${Math.floor(minutes / 60)}h ${rest}m` : `${minutes / 60}h`
 }
 
-/** The title as a field: Enter or clicking away saves, Escape puts it back. */
-function TitleField({ title, onSave }: { title: string; onSave: (title: string) => void }) {
+/**
+ * The title as a field: Enter or clicking away saves, Escape puts it back. On the calendar, what's
+ * waiting in Unscheduled is suggested while typing: ↓ and Enter, or a click, makes it that one.
+ */
+function TitleField({
+  title,
+  onSave,
+  suggest,
+  onPick,
+}: {
+  title: string
+  onSave: (title: string) => void
+  suggest?: (text: string) => Suggestion[]
+  onPick?: (id: string) => void
+}) {
   const [draft, setDraft] = useState(title)
+  const [focused, setFocused] = useState(false)
+  const [active, setActive] = useState(-1)
+  // Picked or cancelled: leaving the field mustn't save what was typed.
+  const settled = useRef(false)
+  const listId = useId()
+  // While naming it: a name it already has isn't a search.
+  const options = focused && suggest && (draft !== title || isUnnamed(title)) ? suggest(draft) : []
   const save = () => {
+    setFocused(false)
+    setActive(-1)
+    if (settled.current) return
     const next = draft.replace(/\s+/g, ' ').trim()
     if (next && next !== title) onSave(next)
     else setDraft(title)
   }
+  const pick = (option: Suggestion) => {
+    settled.current = true
+    setDraft(option.title)
+    setFocused(false)
+    onPick?.(option.id)
+  }
   return (
-    <div className="flex min-w-0 flex-1 items-start gap-2">
+    <div className="relative flex min-w-0 flex-1 items-start gap-2">
       <span aria-hidden className="py-1 text-xl">
         {titleEmojis(draft)}
       </span>
@@ -420,21 +452,77 @@ function TitleField({ title, onSave }: { title: string; onSave: (title: string) 
         rows={1}
         className="field-sizing-content min-w-0 flex-1 resize-none rounded-lg border border-transparent bg-transparent px-1 py-0.5 text-xl font-medium text-ink outline-none hover:border-line focus:border-accent"
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          settled.current = false
+          setFocused(true)
+          setActive(-1)
+          setDraft(event.target.value)
+        }}
+        onFocus={(event) => {
+          settled.current = false
+          setFocused(true)
+          // Not named yet: typing replaces the placeholder name.
+          if (isUnnamed(title)) event.currentTarget.select()
+        }}
         onBlur={save}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (options.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault()
+            const by = event.key === 'ArrowDown' ? 1 : -1
+            // From the text down through the list, and round again.
+            setActive(((active + 1 + by + options.length + 1) % (options.length + 1)) - 1)
+          }
           if (event.key === 'Enter') {
             event.preventDefault()
+            if (options[active]) pick(options[active])
             event.currentTarget.blur()
           }
           if (event.key === 'Escape') {
+            settled.current = true
             setDraft(title)
             event.currentTarget.blur()
           }
         }}
         aria-label="Title"
+        role={suggest ? 'combobox' : undefined}
+        aria-expanded={suggest ? options.length > 0 : undefined}
+        aria-controls={options.length ? listId : undefined}
+        aria-autocomplete={suggest ? 'list' : undefined}
+        aria-activedescendant={options[active] ? `${listId}-${active}` : undefined}
         data-testid="plan-details-title"
       />
+      {options.length ? (
+        <div
+          className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-line bg-raised py-1 shadow-2xl"
+          // Pressing it keeps the field focused, so what was typed isn't saved first.
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <div className="px-3 pt-1 pb-1.5 text-xs text-muted">From Unscheduled</div>
+          <ul id={listId} role="listbox" aria-label="From Unscheduled" data-testid="title-suggestions">
+            {options.map((option, index) => (
+              <li
+                key={option.id}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={index === active}
+                className={`cursor-pointer px-3 py-1.5 hover:bg-raised-hover ${index === active ? 'bg-raised-hover' : ''}`}
+                onClick={(event) => {
+                  pick(option)
+                  event.currentTarget.closest('.relative')?.querySelector('textarea')?.blur()
+                }}
+                data-testid={`suggest-${option.title}`}
+              >
+                <div className="truncate text-sm text-ink">{option.title}</div>
+                {option.missed || option.path ? (
+                  <div className="truncate text-xs text-muted">{[option.missed ? 'Missed' : '', option.path].filter(Boolean).join(' · ')}</div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   )
 }
