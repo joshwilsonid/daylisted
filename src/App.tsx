@@ -188,7 +188,7 @@ export default function App() {
                 <b>Plan</b> your goals, break them into milestones and steps, then press <b>Plan my day</b> (or P) in Do to fill your free time
                 by priority.
               </li>
-              <li>Drag on empty calendar time before now to log what you did, after now to plan. Drag an activity to move it, its top edge to change when it starts, or its bottom edge to change when it ends.</li>
+              <li>Drag on empty calendar time before now to log what you did, after now to plan. Drag an activity to move it, its top edge to change when it starts, or its bottom edge to change when it ends. Edges stop at the next activity.</li>
               <li>
                 Running late? Whatever you’re on stretches to the current time until you press Done, which ends it there. Missed ones move to later today on their own, and{' '}
                 <b>Not now</b> (L) puts the current one off.

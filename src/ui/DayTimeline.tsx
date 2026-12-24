@@ -31,6 +31,8 @@ interface DragState {
   before: TimeBlock
   /** Dragging the top edge: the earliest it can start, where the one before it ends. */
   earliest?: number
+  /** Dragging the bottom edge: the latest it can end, where the one after it starts. */
+  latest?: number
   /** Dragging several picked activities together: their ids, and the earliest start and latest end. */
   group?: { ids: string[]; first: number; last: number }
 }
@@ -295,7 +297,10 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
         edgeLength.current = end - start
         calendar.patchBlock(drag.id, { startMinutes: start, durationMinutes: end - start })
       } else {
-        const nextDuration = Math.max(MIN_DURATION, snapTo(drag.durationMinutes + deltaMinutes, snap))
+        // It stops where the next one starts, as the top edge does at the one before.
+        if (!dragMoved.current) return
+        const longest = (drag.latest ?? DAY_MINUTES) - drag.startMinutes
+        const nextDuration = Math.max(MIN_DURATION, Math.min(longest, snapTo(drag.durationMinutes + deltaMinutes, snap)))
         edgeLength.current = nextDuration
         calendar.patchBlock(drag.id, { durationMinutes: nextDuration })
       }
@@ -323,7 +328,6 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
       } else if (drag.mode === 'move' && spot) calendar.unscheduleBlock(drag.id, spot.priority)
       else if (drag.mode === 'move') calendar.settleMovedBlock(drag.id, drag.before)
       else if (edgeLength.current !== null) {
-        // Stretched into the next activity: that one moves along.
         calendar.resizeBlock(drag.id, edgeLength.current)
       }
       setDrag(null)
@@ -487,7 +491,12 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
       mode === 'start'
         ? Math.max(0, ...calendar.dayBlocks.filter((item) => item.id !== id && item.status !== 'skipped' && item.startMinutes < block.startMinutes).map((item) => Math.min(block.startMinutes, item.startMinutes + item.durationMinutes)))
         : undefined
-    setDrag({ id, mode, earliest, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block, group })
+    const blockEnd = block.startMinutes + block.durationMinutes
+    const latest =
+      mode === 'resize'
+        ? Math.min(DAY_MINUTES, ...calendar.dayBlocks.filter((item) => item.id !== id && item.status !== 'skipped' && item.startMinutes + item.durationMinutes > blockEnd).map((item) => Math.max(blockEnd, item.startMinutes)))
+        : undefined
+    setDrag({ id, mode, earliest, latest, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block, group })
   }
 
   function onDragOver(event: DragEvent<HTMLDivElement>) {
