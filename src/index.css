@@ -58,6 +58,16 @@ body {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  /* Dragging moves and selects activities, so it never highlights the page's text. */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Text you type can still be selected (and chat messages and Reflect: see select-text there). */
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* In the base layer, so a text size set on a button or box (text-sm and so on) wins over it. */

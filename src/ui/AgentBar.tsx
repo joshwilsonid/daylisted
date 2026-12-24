@@ -362,7 +362,7 @@ export function AgentBar({ calendar }: AgentBarProps) {
                 className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <p
-                  className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-sm leading-5 ${
+                  className={`max-w-[85%] cursor-text select-text rounded-2xl px-3 py-1.5 text-sm leading-5 ${
                     message.role === 'user' ? 'bg-ink text-surface' : 'bg-paper text-ink'
                   }`}
                   data-testid={message.role === 'agent' && message.id === latestAgent?.id ? 'agent-reply' : undefined}

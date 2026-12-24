@@ -25,7 +25,7 @@ export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
   }, [calendar.provider, calendar.reflection, calendar.summary])
 
   return (
-    <section className="timeline-scroll min-h-0 flex-1 overflow-auto p-6" data-testid="reflection-view">
+    <section className="timeline-scroll min-h-0 flex-1 select-text overflow-auto p-6" data-testid="reflection-view">
       <div className="mx-auto max-w-5xl">
         <h2 className="text-2xl font-semibold tracking-tight">Reflect</h2>
         <p className="mt-1 text-sm text-muted">What you got done, and where your time went.</p>
