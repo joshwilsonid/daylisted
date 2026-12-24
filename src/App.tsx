@@ -1,3 +1,5 @@
+import { Notices } from './ui/Notices'
+import { FixedReminder } from './ui/FixedReminder'
 import { TimeUpPrompt } from './ui/TimeUpPrompt'
 import { useEffect, useState } from 'react'
 import { useCalendar } from './state/useCalendar'
@@ -34,7 +36,7 @@ export default function App() {
     setWeekState(next)
     localStorage.setItem(WEEK_KEY, next ? 'week' : 'day')
   }
-  useShortcuts(calendar, mode, setMode, () => setHelpOpen((open) => !open), week, () => setWeek(!week))
+  useShortcuts(calendar, mode, changeMode, () => setHelpOpen((open) => !open), week, () => setWeek(!week))
   // Open on a wide screen; on a phone-sized one it's a drawer, closed until the menu button opens it.
   // Only Do has the sidebar; Plan and Reflect use the full width, with the assistant below.
   const noSidebar = mode !== 'day'
@@ -54,7 +56,15 @@ export default function App() {
       setMode('plan')
       return
     }
+    // Do is about today, whatever day was being looked at before.
+    if (next === 'day') calendar.goToday()
     setMode(next)
+  }
+  /** Repeating is set in Plan: open it there. */
+  function repeatInPlan(id: string) {
+    calendar.setPlanPicked(new Set([id]))
+    choosePlanTab(calendar.plan.some((item) => item.id === id && item.repeat) ? 'repeating' : 'goals')
+    setMode('plan')
   }
   const dueRepeating = calendar.tasks.filter((task) => task.nextDue <= calendar.today).length
 
@@ -74,10 +84,7 @@ export default function App() {
             />
             <Sidebar
               calendar={calendar}
-              onPickDate={(iso) => {
-                calendar.setDate(iso)
-                changeMode('day')
-              }}
+              onPickDate={calendar.setDate}
               footer={<AgentBar calendar={calendar} />}
             />
           </>
@@ -94,12 +101,12 @@ export default function App() {
                     setWeek(false)
                   }}
                 />
-                <DetailsCard calendar={calendar} />
+                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} />
               </>
             ) : mode === 'day' ? (
               <>
                 <DayTimeline calendar={calendar} onOpenTasks={() => changeMode('tasks')} />
-                <DetailsCard calendar={calendar} />
+                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} />
               </>
             ) : mode === 'plan' ? (
               // The Plan, with the details of the picked activity beside it.
@@ -186,6 +193,23 @@ export default function App() {
                 Running late? Activities stretch 5 minutes at a time until you tick them. Missed ones move to later today on their own, and{' '}
                 <b>Not now</b> (L) puts the current one off.
               </li>
+              <li>
+                <b>Do</b> is about today. Set up anything that repeats in <b>Plan</b>: give a step a repeat, or use the <b>Repeating</b> tab.
+              </li>
+              <li>
+                <b>Fixed</b> activities (appointments, meetings) never move and remind you 10 minutes before. Everything else is{' '}
+                <b>provisional</b> and moves around them. Set it in an activity’s details.
+              </li>
+              <li>
+                Goals and milestones can be <b>done in order</b>: each step waits for the one before, and moves back when that one does.
+              </li>
+              <li>
+                <b>Done for you:</b> a new day gets planned (unfinished things first), activities are filed with their namesake in the
+                Plan, habits start repeating and goals get colours. Each says so with an <b>Undo</b>, and stays undone. Turn it off in ⚙.
+              </li>
+              <li>
+                <b>Undo a whole group:</b> drag down the hours (or ⌘-click) to select activities, then <b>Unschedule</b> or Backspace.
+              </li>
               <li>Tell the assistant anything: “schedule my Launch steps this afternoon”, “I had a call from 2 to 2:30”.</li>
               <li>Right-click a Plan row for more. ⌘Z undoes anything. ⚙ has backups and reminders.</li>
             </ul>
@@ -205,6 +229,8 @@ export default function App() {
           </div>
         </div>
       ) : null}
+      <FixedReminder calendar={calendar} />
+      <Notices notices={calendar.notices} onDismiss={calendar.dismissNotice} raised={noSidebar} />
       <TimeUpPrompt calendar={calendar} raised={noSidebar} />
       {calendar.toast ? (
         <div

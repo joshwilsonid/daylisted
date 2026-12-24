@@ -129,3 +129,33 @@ export function scheduledFor(items: PlanItem[], blocks: TimeBlock[], id: string)
   if (items.some((item) => item.repeat && ids.has(item.id))) return linked.find((block) => block.status !== 'done') ?? linked.at(-1) ?? null
   return linked[0] ?? null
 }
+
+/** The steps that have to be done before this one: everything above it in each ordered list it is in. */
+export function predecessorsOf(items: PlanItem[], id: string): PlanItem[] {
+  const found: PlanItem[] = []
+  let current = items.find((item) => item.id === id)
+  while (current?.parentId) {
+    const child: PlanItem = current
+    const parent = items.find((item) => item.id === child.parentId)
+    if (!parent) break
+    if (parent.ordered) {
+      const siblings = childrenOf(items, parent.id)
+      const before = siblings.slice(0, siblings.findIndex((item) => item.id === child.id))
+      found.unshift(...before.filter((item) => !item.done).flatMap((item) => leavesOf(items, item.id)))
+    }
+    current = parent
+  }
+  // Something that repeats is never finished, so nothing waits for it.
+  return found.filter((item) => !item.repeat)
+}
+
+/** The step this one is waiting for: the first one before it, in an ordered list, not done or cancelled. */
+export function waitingOn(items: PlanItem[], blocks: TimeBlock[], id: string): PlanItem | null {
+  return (
+    predecessorsOf(items, id).find((item) => {
+      if (planStatus(items, blocks, item.id) === 'done') return false
+      const own = blocks.filter((block) => block.planItemId === item.id)
+      return own.length === 0 || own.some((block) => block.status !== 'skipped')
+    }) ?? null
+  )
+}

@@ -10,6 +10,8 @@ import type { CalendarController } from '../state/useCalendar'
 import { ACTIVITY_MIME, activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
 import { markUnscheduledSpot, unscheduledSpotAt } from './unscheduledDrop'
+import { isFixed } from '../domain/blocks'
+import { waitingOn } from '../domain/plan'
 import { BlockCard, TaskChip } from './BlockCard'
 
 interface DayTimelineProps {
@@ -216,7 +218,8 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
           if (event.shiftKey) calendar.resizeBlock(block.id, Math.max(MIN_DURATION, block.durationMinutes + by))
           else {
             const start = Math.max(0, Math.min(DAY_MINUTES - block.durationMinutes, block.startMinutes + by))
-            if (start !== block.startMinutes) calendar.moveBlock(block.id, { startMinutes: start })
+            if (isFixed(block)) calendar.tellFixed(block)
+            else if (start !== block.startMinutes) calendar.moveBlock(block.id, { startMinutes: start })
           }
           return
         }
@@ -247,7 +250,13 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
     if (!drag) return
 
     const onMove = (event: PointerEvent) => {
+      const first = !dragMoved.current
       if (Math.abs(event.clientY - drag.originY) > 3) dragMoved.current = true
+      // Fixed: it stays where it is, and says so.
+      if (drag.mode === 'move' && !drag.group && isFixed(drag.before)) {
+        if (first && dragMoved.current) calendar.tellFixed(drag.before)
+        return
+      }
       const deltaMinutes = (event.clientY - drag.originY) / pxPerMinute
       if (drag.group) {
         // The whole group moves by the same amount, and stays within the day.
@@ -291,7 +300,9 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
       setGhost(null)
       const spot = dropSpot.current
       dropSpot.current = null
-      if (drag.mode === 'move' && spot) calendar.unscheduleBlock(drag.id, spot.priority)
+      if (drag.mode === 'move' && isFixed(drag.before)) {
+        // Nothing moved.
+      } else if (drag.mode === 'move' && spot) calendar.unscheduleBlock(drag.id, spot.priority)
       else if (drag.mode === 'move') calendar.settleMovedBlock(drag.id, drag.before)
       else {
         // Stretched into the next activity: that one moves along.
@@ -383,11 +394,16 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
     }
   }, [box, calendar])
 
-  // Esc lets go of the picked activities.
+  // Esc lets go of the picked activities; Backspace takes them off the calendar together.
   useEffect(() => {
     if (!picked.size) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !isEditable(event.target)) setPicked(new Set())
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditable(event.target)) {
+        event.preventDefault()
+        keyState.current.unscheduleBlocks([...picked])
+        setPicked(new Set())
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -438,7 +454,10 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
     // Pressing doesn't open the card: only a click (let go without dragging) does.
     dragMoved.current = false
     // Pressing one of several picked activities drags them all, as a fixed group.
-    const members = mode === 'move' && picked.size > 1 && picked.has(id) ? calendar.dayBlocks.filter((item) => picked.has(item.id)) : []
+    const members =
+      mode === 'move' && picked.size > 1 && picked.has(id) && !isFixed(block)
+        ? calendar.dayBlocks.filter((item) => picked.has(item.id) && !isFixed(item))
+        : []
     const group = members.length > 1
       ? {
           ids: members.map((item) => item.id),
@@ -491,6 +510,10 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
           count={picked.size}
           planIds={[...new Set(calendar.dayBlocks.filter((block) => picked.has(block.id) && block.planItemId).map((block) => block.planItemId!))]}
           calendar={calendar}
+          onUnschedule={() => {
+            calendar.unscheduleBlocks([...picked])
+            setPicked(new Set())
+          }}
           onDone={() => setPicked(new Set())}
         />
       ) : null}
@@ -650,8 +673,9 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
                   block={block}
                   parents={parentsOf(block)}
                   goal={goalColor(calendar.plan, block.planItemId)}
+                  waitsFor={block.planItemId && block.status === 'open' ? waitingOn(calendar.plan, calendar.data.blocks, block.planItemId)?.title : undefined}
                   past={calendar.date < calendar.today || (isToday && block.startMinutes + block.durationMinutes <= calendar.currentMinutes)}
-                  top={(block.startMinutes + (drag?.group && picked.has(block.id) ? groupDelta : 0)) * pxPerMinute}
+                  top={(block.startMinutes + (drag?.group?.ids.includes(block.id) ? groupDelta : 0)) * pxPerMinute}
                   height={block.durationMinutes * pxPerMinute}
                   left={left}
                   width={width}
@@ -733,16 +757,18 @@ function isEditable(target: EventTarget | null): boolean {
   return target.isContentEditable || target.closest('input, textarea, select, [contenteditable="true"]') !== null
 }
 
-/** The activities picked with the selection box: recolour them together. Esc or Done lets go. */
+/** The activities picked with the selection box: take them off the calendar or recolour them together. Esc or X lets go. */
 function PickedColours({
   count,
   planIds,
   calendar,
+  onUnschedule,
   onDone,
 }: {
   count: number
   planIds: string[]
   calendar: CalendarController
+  onUnschedule: () => void
   onDone: () => void
 }) {
   const colours = new Set(planIds.map((id) => calendar.plan.find((item) => item.id === id)?.color))
@@ -751,7 +777,7 @@ function PickedColours({
     <div
       className="absolute top-24 right-6 z-[70] rounded-2xl border border-line bg-raised p-4 shadow-2xl"
       role="dialog"
-      aria-label={`Colour ${count} selected`}
+      aria-label={`${count} selected`}
       onPointerDown={(event) => event.stopPropagation()}
       data-testid="picked-colours"
     >
@@ -761,13 +787,24 @@ function PickedColours({
         </span>
         <button
           type="button"
-          className="rounded-full bg-accent px-3 py-1 text-sm font-medium text-accent-ink hover:opacity-90"
+          className="grid h-8 w-8 place-items-center rounded-full text-lg leading-none text-ink hover:bg-raised-hover"
           onClick={onDone}
+          aria-label="Let go of them"
+          title="Let go of them (Esc)"
           data-testid="picked-done"
         >
-          Done
+          ×
         </button>
       </div>
+      <button
+        type="button"
+        className="mb-4 w-full rounded-full bg-accent px-3 py-1.5 text-sm font-medium text-accent-ink hover:opacity-90"
+        onClick={onUnschedule}
+        title="Take them off the calendar, back to Unscheduled (Backspace)"
+        data-testid="picked-unschedule"
+      >
+        Unschedule
+      </button>
       <ColourPicker value={shared} onChange={(color) => calendar.setColors(planIds, color)} />
     </div>
   )

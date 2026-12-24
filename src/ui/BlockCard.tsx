@@ -3,7 +3,9 @@ import { titleEmojis } from '../domain/emoji'
 import type { TaskOnDate } from '../domain/tasks'
 import { formatLength, shortClock, shortRange } from '../domain/time'
 import type { TimeBlock } from '../domain/types'
+import { isFixed } from '../domain/blocks'
 import { activityFill } from './goalFill'
+import { PinIcon } from './PinIcon'
 
 interface BlockCardProps {
   block: TimeBlock
@@ -11,6 +13,8 @@ interface BlockCardProps {
   parents?: string
   /** Its goal's colour: the fill (neutral grey without one). */
   goal?: string
+  /** The step it's waiting for, in an ordered list. */
+  waitsFor?: string
   /** It has ended (an earlier day, or earlier today): not done by now means missed. */
   past?: boolean
   top: number
@@ -34,6 +38,7 @@ export function BlockCard({
   block,
   parents = '',
   goal,
+  waitsFor,
   past = false,
   top,
   height,
@@ -64,6 +69,8 @@ export function BlockCard({
         : !planned && block.status === 'open'
           ? 'planned'
           : ''
+  const fixed = isFixed(block)
+  const waits = waitsFor && !done && !skipped ? `after “${waitsFor}”` : ''
   const boxHeight = Math.max(height, 20)
   const oneLine = boxHeight < 44
   // Tall enough for its goal and milestone on a line of their own, above the title.
@@ -133,7 +140,7 @@ export function BlockCard({
       aria-pressed={selected}
       aria-label={`${parents ? `${parents} › ` : ''}${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${
         done ? 'done' : skipped ? 'cancelled' : inProgress ? 'happening now' : missed ? 'missed' : 'not done'
-      }`}
+      }${fixed ? ', fixed' : ''}${waits ? `, ${waits}` : ''}`}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || selected) return
         if (event.key === 'Enter' || event.key === ' ') {
@@ -161,12 +168,14 @@ export function BlockCard({
           />
         ) : null}
         <div className={`min-w-0 truncate text-[13px] leading-5 font-medium ${skipped ? 'line-through' : ''}`}>
+          {fixed ? <PinIcon className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" /> : null}
           <Emojis title={block.title} />
           {block.title}
           {oneLine ? (
             <span className={`font-normal ${skipped ? '' : 'opacity-90'}`}>
               , {shortClock(block.startMinutes)} · {formatLength(block.durationMinutes)}
               {statusNote ? ` · ${statusNote}` : ''}
+              {waits ? ` · ${waits}` : ''}
               {parents ? ` · ${parents}` : ''}
             </span>
           ) : null}
@@ -178,6 +187,7 @@ export function BlockCard({
         <div className={`truncate text-xs leading-4 ${skipped ? 'line-through' : 'opacity-90'}`}>
           {shortRange(block.startMinutes, block.durationMinutes)} · {formatLength(block.durationMinutes)}
           {statusNote ? ` · ${statusNote}` : ''}
+          {waits ? ` · ${waits}` : ''}
           {block.track === 'actual' && !block.plannedBlockId ? ' · unplanned' : ''}
           {parents && !parentsLine ? ` · ${parents}` : ''}
         </div>

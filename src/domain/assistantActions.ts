@@ -1,12 +1,13 @@
 import { createBlock, findNextFreeSlot, touchBlock } from './blocks'
 import { makeRoom } from './makeRoom'
-import { childrenOf, newPlanItem } from './plan'
+import { settleSchedule } from './fixed'
+import { childrenOf, newPlanItem, waitingOn } from './plan'
 import { settleMove } from './reschedule'
 import { moveItemSlots, placeSteps, planDay, planningStart, unscheduleItem, waitingSteps } from './scheduling'
-import { DAY_MINUTES, MIN_DURATION, type BlockStatus, type PlanItem, type TimeBlock, type Track } from './types'
+import { DAY_MINUTES, MIN_DURATION, type AppData, type BlockStatus, type PlanItem, type TimeBlock, type Track } from './types'
 
 /** Fields the assistant may change on an existing event. */
-export type BlockPatch = Partial<Pick<TimeBlock, 'date' | 'title' | 'startMinutes' | 'durationMinutes' | 'status' | 'notes'>>
+export type BlockPatch = Partial<Pick<TimeBlock, 'date' | 'title' | 'startMinutes' | 'durationMinutes' | 'status' | 'notes' | 'fixed'>>
 
 /** A checked change from the assistant, using real block ids. */
 export type AssistantAction =
@@ -20,6 +21,7 @@ export type AssistantAction =
         durationMinutes: number
         status: BlockStatus
         notes?: string
+        fixed?: boolean
       }
     }
   | { kind: 'update'; id: string; patch: BlockPatch }
@@ -48,6 +50,8 @@ export interface AppliedChanges {
   undo: AssistantUndo
   /** Days the turn added to or changed. */
   dates: string[]
+  /** Steps it tried to tick that are still waiting for an earlier one, and what they wait for. */
+  waiting: { title: string; first: string }[]
 }
 
 export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAction[], now = new Date(), startPlan: PlanItem[] = []): AppliedChanges {
@@ -56,6 +60,7 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
   const added: string[] = []
   const previous = new Map<string, TimeBlock>()
   const dates = new Set<string>()
+  const waiting: AppliedChanges['waiting'] = []
   const remember = (block: TimeBlock) => {
     if (!previous.has(block.id) && !added.includes(block.id)) previous.set(block.id, block)
   }
@@ -132,6 +137,11 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
       continue
     }
     if (action.kind === 'plan_done') {
+      const first = action.done ? waitingOn(plan, next, action.planId) : null
+      if (first) {
+        waiting.push({ title: plan.find((item) => item.id === action.planId)?.title ?? '', first: first.title })
+        continue
+      }
       plan = plan.map((item) => (item.id === action.planId ? { ...item, done: action.done } : item))
       continue
     }
@@ -160,10 +170,20 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
       continue
     }
 
+    let patch = action.patch
+    if (patch.status === 'done' && current.status !== 'done' && current.planItemId) {
+      const first = waitingOn(plan, next, current.planItemId)
+      if (first) {
+        waiting.push({ title: current.title, first: first.title })
+        patch = { ...patch }
+        delete patch.status
+        if (Object.keys(patch).length === 0) continue
+      }
+    }
     remember(current)
-    const patched = touchBlock(current, action.patch, now)
+    const patched = touchBlock(current, patch, now)
     // Pushing a running event later keeps the time already spent as done, as dragging does.
-    const moving = action.patch.startMinutes !== undefined || action.patch.date !== undefined
+    const moving = patch.startMinutes !== undefined || patch.date !== undefined
     const { moved: updated, done } = moving ? settleMove(current, patched, now) : { moved: patched, done: null }
     next = next.map((block) => (block.id === current.id ? updated : block))
     if (done) {
@@ -173,9 +193,17 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
     dates.add(updated.date)
   }
 
+  // Around fixed activities and in list order, noted here so undoing the turn puts it all back.
+  const settled = settleSchedule({ blocks: next, plan } as AppData, now).blocks
+  if (settled !== next) {
+    track(next, settled)
+    next = settled
+  }
+
   return {
     blocks: next,
     plan,
+    waiting,
     undo: { added, previous: [...previous.values()], ...(plan !== startPlan ? { plan: startPlan } : {}) },
     dates: [...dates],
   }

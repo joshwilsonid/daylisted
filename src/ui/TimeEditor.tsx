@@ -21,7 +21,7 @@ interface TimeFieldsProps {
   onClear?: () => void
   /** Its repeat rule, if it repeats. */
   repeat?: Recurrence | null
-  /** Make it repeat, or stop (null). Shown once it is on the calendar. */
+  /** Make it repeat, or stop (null). Only offered in Plan: Do is about today. */
   onRepeat?: (rule: Recurrence | null) => void
 }
 
@@ -154,7 +154,7 @@ export function TimeFields({
         )}
       </div>
 
-      {date && onRepeat ? <RepeatChoice date={date} repeat={repeat} onRepeat={onRepeat} wide={wide} /> : null}
+      {onRepeat ? <RepeatChoice date={date ?? defaultDate} repeat={repeat} onRepeat={onRepeat} wide={wide} /> : null}
 
       {date && onClear ? (
         <button
@@ -198,7 +198,7 @@ export function TimeEditor({ today, now = false, testId, ...fields }: TimeEditor
     if (!open && chip.current) {
       const box = chip.current.getBoundingClientRect()
       // Tall enough for the repeat choices when they show.
-      const height = date && onRepeat ? 380 : 230
+      const height = onRepeat ? 380 : 230
       setAt({ left: Math.min(box.left, window.innerWidth - 272), top: Math.max(8, Math.min(box.bottom + 6, window.innerHeight - height)) })
     }
     setOpen(!open)
@@ -282,7 +282,7 @@ const KINDS: { kind: RepeatKind; label: string }[] = [
 ]
 
 /** Repeat: never, daily, weekdays, weekly on chosen days, or monthly on this date. */
-function RepeatChoice({
+export function RepeatChoice({
   date,
   repeat,
   onRepeat,

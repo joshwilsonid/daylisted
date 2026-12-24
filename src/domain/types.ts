@@ -51,6 +51,13 @@ export interface TimeBlock {
   moves?: number
   /** Put there by its activity's repeat rule (not placed by hand). */
   repeated?: boolean
+  /**
+   * Fixed: its time is set (an appointment), so nothing moves it and it comes with a reminder.
+   * false: provisional, by choice. Missing: provisional too, unless its title says otherwise.
+   */
+  fixed?: boolean
+  /** Ticked because it was edited in the past, not by hand: moved to a time still to come, it's a plan again. */
+  loggedByEdit?: boolean
 }
 
 export interface FinishedEarly {
@@ -85,6 +92,8 @@ export interface AppSettings {
   fiveMinuteSteps?: boolean
   /** Browser notifications when an activity starts and when one runs over. */
   reminders?: boolean
+  /** Off: the app doesn't plan new days, file activities, start repeats or colour goals by itself. */
+  automate?: boolean
   /** Zoomed out to fit hours to the window: all 24 ('whole') or 18 ('threeQuarters'); otherwise `zoom` applies. */
   fit?: DayFit
   /** Older saves: the whole-day button, now the 'whole' fit. */
@@ -97,7 +106,7 @@ export interface Activity {
   title: string
   durationMinutes: number
   createdAt: string
-  /** 1 (do first) to 10 (whenever). Older saves have `list` instead; see priorityOf. */
+  /** 10 (do first) to 1 (whenever). Older saves have `list` instead; see priorityOf. */
   priority?: number
   /** Older saves only: which list it waited in before lists became priorities. */
   list?: ActivityList
@@ -105,11 +114,13 @@ export interface Activity {
   planItemId?: string
 }
 
-/** Older saves only: the two lists that became priority 1 and priority 5. */
+/** Older saves only: the two lists that became do first and the default priority. */
 export type ActivityList = 'asap' | 'unscheduled'
 
 export interface AppData {
   version: 1
+  /** Priorities run from 10 (do first) to 1. Missing: saved when 1 was do first, so they need turning round. */
+  highPriorityFirst?: boolean
   blocks: TimeBlock[]
   reflections: Record<string, DayReflection>
   /** Repeating tasks. Optional so documents saved before tasks existed still load. */
@@ -161,7 +172,7 @@ export interface PlanItem {
   /** Ticked off in the Plan. Also done when every subtask is done or it is done on the calendar. */
   done: boolean
   createdAt: string
-  /** 1 (do first) to 10 (whenever); orders level 1 activities in the Unscheduled list. */
+  /** 10 (do first) to 1 (whenever); orders level 1 activities in the Unscheduled list. */
   priority?: number
   /**
    * 'calendar': made for an activity added straight onto the calendar; it goes when that activity
@@ -172,6 +183,8 @@ export interface PlanItem {
   repeat?: PlanRepeat
   /** Its colour (hex). Anything without one takes its milestone's, then its goal's. */
   color?: string
+  /** Its milestones or steps are done in order: each waits for the ones before it. */
+  ordered?: boolean
 }
 
 export interface PlanRepeat {

@@ -43,15 +43,15 @@ describe('universal activities', () => {
       ...base(),
       plan: [item('Build', null, 0)],
       activities: [
-        { id: 'a', title: 'Renew passport', durationMinutes: 5, createdAt: '2026-12-22T00:00:00.000Z', priority: 2 },
+        { id: 'a', title: 'Renew passport', durationMinutes: 5, createdAt: '2026-12-22T00:00:00.000Z', priority: 9 },
         { id: 'b', title: 'Build', durationMinutes: 30, createdAt: '2026-12-22T00:00:00.000Z', list: 'asap' as const, planItemId: 'Build' },
       ],
     }
     const synced = syncUniversal(data)
     expect(synced.activities).toEqual([])
     expect(synced.plan?.map((entry) => [entry.title, entry.priority])).toEqual([
-      ['Build', 1],
-      ['Renew passport', 2],
+      ['Build', 10],
+      ['Renew passport', 9],
     ])
   })
 
@@ -63,12 +63,12 @@ describe('universal activities', () => {
 
   it('lists unscheduled level 1 items by priority and finds the next step', () => {
     const plan = [
-      item('later', null, 0, { priority: 8 }),
-      item('first', null, 1, { priority: 1 }),
+      item('later', null, 0, { priority: 3 }),
+      item('first', null, 1, { priority: 10 }),
       item('mid', 'first', 0),
       item('a', 'mid', 0),
       item('b', 'mid', 1),
-      item('onCalendar', null, 2, { priority: 1, origin: 'calendar' }),
+      item('onCalendar', null, 2, { priority: 10, origin: 'calendar' }),
     ]
     const blocks = [block('a', 'a'), block('onCalendar', 'onCalendar')]
     expect(unscheduledRoots(plan, blocks).map((entry) => entry.id)).toEqual(['first', 'later'])
@@ -76,7 +76,7 @@ describe('universal activities', () => {
   })
 
   it('only offers steps for the calendar, not goals without them', () => {
-    const plan = [item('bare goal', null, 0, { priority: 1 })]
+    const plan = [item('bare goal', null, 0, { priority: 10 })]
     expect(nextUnscheduledStep(plan, [])).toBeNull()
   })
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createBlock } from './blocks'
 import { missedBlocks, upcomingBlocks } from './insights'
 import { planStatus } from './plan'
-import { fillRepeats, REPEAT_DAYS_AHEAD, setRepeat } from './repeat'
+import { changeRepeatDays, changeRepeats, fillRepeats, REPEAT_DAYS_AHEAD, setRepeat, startRepeat } from './repeat'
 import { liveSlots } from './scheduling'
 import type { PlanItem, TimeBlock } from './types'
 
@@ -69,5 +69,34 @@ describe('repeating activities', () => {
     expect(upcomingBlocks(blocks, TODAY, 7 * 60, 14, ids)).toHaveLength(1)
     const yesterday = { ...first, id: 'old', date: '2026-12-22' }
     expect(missedBlocks([yesterday, ...blocks], TODAY, 12 * 60, 14, ids).map((block) => block.date)).toEqual([TODAY])
+  })
+})
+
+describe('handling repeats from Plan', () => {
+  const now = new Date(2026, 11, 23, 14, 0) // Wednesday, 2pm
+  const weekdays = { every: 1, unit: 'week' as const, weekdays: [1, 2, 3, 4, 5] }
+
+  it('starts something with no time in the first free time the rule covers', () => {
+    const busy = createBlock({ date: TODAY, track: 'planned', title: 'Call', startMinutes: 14 * 60, durationMinutes: 30, exact: true })
+    const today = startRepeat([busy], [step], 's', weekdays, now)!
+    expect([today.first.date, today.first.startMinutes, today.first.durationMinutes]).toEqual([TODAY, 14 * 60 + 30, 20])
+    const monday = startRepeat([], [step], 's', { every: 1, unit: 'week', weekdays: [1] }, now)!
+    expect([monday.first.date, monday.first.startMinutes]).toEqual(['2026-12-28', 9 * 60])
+    expect(days(fillRepeats(monday.blocks, monday.plan, TODAY).blocks)).toEqual(['2026-12-28', '2027-01-04'])
+  })
+
+  it('changes the time and length of the next one and all after it, not ones gone by', () => {
+    const { blocks, plan } = repeating({ every: 1, unit: 'day', weekdays: [] })
+    const changed = changeRepeats(blocks, plan, 's', { startMinutes: 10 * 60, durationMinutes: 45 }, now)
+    const filled = fillRepeats(changed.blocks, changed.plan, TODAY).blocks
+    expect(days(filled)).toEqual(days(blocks))
+    expect(filled.find((block) => block.date === TODAY)?.startMinutes).toBe(8 * 60)
+    expect(filled.filter((block) => block.date > TODAY).every((block) => block.startMinutes === 10 * 60 && block.durationMinutes === 45)).toBe(true)
+  })
+
+  it('moves the next one when its day is no longer covered', () => {
+    const { blocks, plan } = repeating({ every: 1, unit: 'day', weekdays: [] })
+    const changed = changeRepeatDays(blocks, plan, 's', { every: 1, unit: 'week', weekdays: [1] }, '2026-12-24', now)
+    expect(days(fillRepeats(changed.blocks, changed.plan, TODAY).blocks)).toEqual([TODAY, '2026-12-28', '2027-01-04'])
   })
 })

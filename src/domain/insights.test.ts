@@ -82,7 +82,7 @@ describe('upcomingBlocks', () => {
 
 describe('plan vs reality', () => {
   const plan = [
-    { id: 'g', title: 'Launch', parentId: null, order: 0, durationMinutes: 0, done: false, createdAt: '', priority: 2 },
+    { id: 'g', title: 'Launch', parentId: null, order: 0, durationMinutes: 0, done: false, createdAt: '', priority: 9 },
     { id: 'm', title: 'Prep', parentId: 'g', order: 0, durationMinutes: 0, done: false, createdAt: '' },
     { id: 's', title: 'Write', parentId: 'm', order: 0, durationMinutes: 30, done: false, createdAt: '' },
     { id: 'o', title: 'Lunch', parentId: null, order: 1, durationMinutes: 30, done: false, createdAt: '', origin: 'calendar' as const },
@@ -99,7 +99,7 @@ describe('plan vs reality', () => {
       ['Launch', 60, 30],
       ['One-offs', 30, 30],
     ])
-    expect(result.bands[0]).toEqual({ label: 'Priority 1–3', planned: 60, done: 30 })
+    expect(result.bands[0]).toEqual({ label: 'Priority 8–10', planned: 60, done: 30 })
     expect([result.overrunCount, result.overrunMinutes, result.movedCount, result.missedCount]).toEqual([1, 10, 2, 1])
   })
 })

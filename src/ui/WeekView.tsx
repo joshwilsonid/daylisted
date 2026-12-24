@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { addDaysISO, formatHourLabel, parseISODate, shortRange, snapTo, weekStart, formatLength } from '../domain/time'
 import { DAY_MINUTES, MIN_DURATION, type TimeBlock } from '../domain/types'
 import { goalColor } from '../domain/universal'
+import { isFixed } from '../domain/blocks'
 import { activityFill } from './goalFill'
+import { PinIcon } from './PinIcon'
 import type { CalendarController } from '../state/useCalendar'
 import { PLAN_MIME, planDrag } from './planDrag'
 
@@ -186,7 +188,10 @@ function WeekBlock({
       aria-label={`${block.title}, ${shortRange(block.startMinutes, block.durationMinutes)}, ${done ? 'done' : cancelled ? 'cancelled' : missed ? 'missed' : 'not done'}`}
       data-testid={`week-block-${block.title}`}
     >
-      <span className="block truncate text-[11px] leading-[13px] font-medium">{block.title}</span>
+      <span className="block truncate text-[11px] leading-[13px] font-medium">
+        {isFixed(block) ? <PinIcon className="mr-0.5 inline-block h-2.5 w-2.5" /> : null}
+        {block.title}
+      </span>
       {height >= 28 ? <span className="block truncate text-[10px] leading-3 opacity-85">
           {shortRange(block.startMinutes, block.durationMinutes)} · {formatLength(block.durationMinutes)}
         </span> : null}

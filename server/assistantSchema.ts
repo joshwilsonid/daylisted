@@ -15,7 +15,7 @@ export const ASSISTANT_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['type', 'id', 'track', 'date', 'title', 'startTime', 'durationMinutes', 'status', 'notes', 'parent', 'priority'],
+        required: ['type', 'id', 'track', 'date', 'title', 'startTime', 'durationMinutes', 'status', 'notes', 'parent', 'priority', 'fixed'],
         properties: {
           type: { type: 'string', enum: ['add', 'update', 'delete', 'schedule', 'unschedule', 'plan_add', 'plan_update', 'plan_done', 'plan_day'] },
           id: nullable({ type: 'string' }),
@@ -28,6 +28,7 @@ export const ASSISTANT_SCHEMA = {
           notes: nullable({ type: 'string' }),
           parent: nullable({ type: 'string' }),
           priority: nullable({ type: 'integer' }),
+          fixed: nullable({ type: 'boolean' }),
         },
       },
     },

@@ -29,6 +29,7 @@ export interface NewBlockInput {
   source?: BlockSource
   snapMinutes?: SnapMinutes
   exact?: boolean
+  fixed?: boolean
 }
 
 export function createBlock(input: NewBlockInput, now = new Date()): TimeBlock {
@@ -50,6 +51,7 @@ export function createBlock(input: NewBlockInput, now = new Date()): TimeBlock {
     ...(input.planItemId ? { planItemId: input.planItemId } : {}),
     notes: input.notes,
     source: input.source ?? 'manual',
+    ...(input.fixed === undefined ? {} : { fixed: input.fixed }),
     createdAt: stamp,
     updatedAt: stamp,
   }
@@ -66,6 +68,16 @@ export function touchBlock(block: TimeBlock, patch: Partial<TimeBlock>, now = ne
     title: (patch.title ?? block.title).trim() || block.title,
     updatedAt: now.toISOString(),
   }
+}
+
+/** Planned and not done or cancelled. */
+export function isUnfinishedPlan(block: TimeBlock): boolean {
+  return block.track === 'planned' && (block.status === 'open' || block.status === 'in_progress')
+}
+
+/** Its time is set: nothing may move it. Once it's done or cancelled that no longer matters. */
+export function isFixed(block: TimeBlock): boolean {
+  return block.fixed === true && isUnfinishedPlan(block)
 }
 
 export function blocksForDate(blocks: TimeBlock[], date: string): TimeBlock[] {

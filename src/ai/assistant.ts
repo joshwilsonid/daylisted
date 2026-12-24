@@ -81,12 +81,14 @@ How to act:
   - Day: words like "tomorrow", "Friday" or "the 23rd" counted from today; if no day is named, the day being viewed.
   - Which event: the closest match by title and day, preferring the day being viewed, then today, then the soonest upcoming one.
 - "Shorten X by 15 minutes" changes only its length. "Push everything after 3pm back an hour" updates each affected event.
+- An activity is either fixed or provisional. Fixed means its time is set (an appointment, a meeting, a flight, or the user says "fixed", "can't move" or "has to be at"): the app never moves it and reminds the user. Set fixed to true for those and leave it null otherwise. "X can move" or "make X provisional": update it with fixed false.
 - Never worry about overlaps: the app keeps one activity at a time by splitting or moving later plans itself.
 - If the user is stuck or procrastinating on something, add a 10-minute planned starter step at the next free time today and encourage them in one sentence.
 - For a question about the calendar, answer from the events listed and make no changes.
 
 The Plan:
-- The user's goals (level 1) break into milestones (level 2) and steps (level 3). They are listed below with ids p1, p2, ... Goals have a priority from 1 (do first) to 10 (whenever).
+- The user's goals (level 1) break into milestones (level 2) and steps (level 3). They are listed below with ids p1, p2, ... Goals have a priority from 10 (most important, do first) down to 1 (whenever).
+- Steps in an ordered list wait for the one before: they can't be marked done until it is, and the app keeps them after it.
 - Only steps go on the calendar. Each Plan line says whether it is done, on the calendar (and when), or waiting.
 - "Schedule", "put X on", "do X at 3" for something in the Plan: use "schedule" with its p id (a goal or milestone puts all its waiting steps on, one after another). Give date and startTime when the user says when; leave startTime null for the next free time. Never "add" a new activity for something that is already in the Plan.
 - "Take X off the calendar", "unschedule X", "not today" for a Plan item: "unschedule" with its p id; it goes back to waiting.
@@ -98,7 +100,7 @@ The Plan:
 
 Fields:
 - date: YYYY-MM-DD. startTime: 24-hour HH:MM. durationMinutes: whole minutes, at least ${MIN_DURATION}.
-- For "add", fill in track, date, title, startTime, durationMinutes and status. id is null.
+- For "add", fill in track, date, title, startTime, durationMinutes and status; fixed if its time is set. id is null.
 - For "delete", fill in only id.
 - For "schedule", fill in id (a p id) and date; startTime if given.
 - For "unschedule" and "plan_done", fill in id (a p id); plan_done also takes status.
@@ -111,7 +113,7 @@ Reply:
 - Use 12-hour times such as 5:00 PM. Name the day when it is not the day being viewed. Never mention ids, tracks or JSON.
 
 Respond with JSON only, in this shape:
-{"reply": string, "actions": [{"type": "add"|"update"|"delete"|"schedule"|"unschedule"|"plan_add"|"plan_update"|"plan_done"|"plan_day", "id": string|null, "track": "planned"|"actual"|null, "date": string|null, "title": string|null, "startTime": string|null, "durationMinutes": number|null, "status": "planned"|"done"|"cancelled"|null, "notes": string|null, "parent": string|null, "priority": number|null}]}`
+{"reply": string, "actions": [{"type": "add"|"update"|"delete"|"schedule"|"unschedule"|"plan_add"|"plan_update"|"plan_done"|"plan_day", "id": string|null, "track": "planned"|"actual"|null, "date": string|null, "title": string|null, "startTime": string|null, "durationMinutes": number|null, "status": "planned"|"done"|"cancelled"|null, "notes": string|null, "parent": string|null, "priority": number|null, "fixed": boolean|null}]}`
 
 export function buildAssistantPrompt(request: AssistantRequest): AssistantPrompt {
   const first = addDaysISO(request.today < request.viewing ? request.today : request.viewing, -DAYS_BEFORE)
@@ -132,7 +134,7 @@ export function buildAssistantPrompt(request: AssistantRequest): AssistantPrompt
     refs.set(ref, block.id)
     const notes = block.notes?.trim() ? ` | notes: ${block.notes.trim().replace(/\s+/g, ' ').slice(0, 120)}` : ''
     lines.push(
-      `  ${ref} | ${hhmm(block.startMinutes)}-${hhmm(block.startMinutes + block.durationMinutes)} (${block.durationMinutes} min) | ${block.track} | ${block.title} | ${STATUS_TO_MODEL[block.status]}${notes}`,
+      `  ${ref} | ${hhmm(block.startMinutes)}-${hhmm(block.startMinutes + block.durationMinutes)} (${block.durationMinutes} min) | ${block.track} | ${block.title} | ${STATUS_TO_MODEL[block.status]}${block.fixed ? ' | fixed' : ''}${notes}`,
     )
   }
 
@@ -223,6 +225,7 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
         durationMinutes: length,
         status: status ?? (track === 'actual' ? 'done' : 'open'),
         ...(notes ? { notes } : {}),
+        ...(typeof raw.fixed === 'boolean' ? { fixed: raw.fixed } : {}),
       },
     }
   }
@@ -239,6 +242,7 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
   if (durationMinutes !== undefined) patch.durationMinutes = durationMinutes
   if (status) patch.status = status
   if (notes !== undefined) patch.notes = notes
+  if (typeof raw.fixed === 'boolean') patch.fixed = raw.fixed
   return Object.keys(patch).length > 0 ? { kind: 'update', id, patch } : null
 }
 
@@ -251,7 +255,7 @@ function describePlan(plan: PlanItem[], blocks: TimeBlock[], refs: Map<string, s
   for (const item of plan) byParent.set(item.parentId, [...(byParent.get(item.parentId) ?? []), item])
   for (const list of byParent.values()) list.sort((a, b) => a.order - b.order)
   const goals = (byParent.get(null) ?? []).filter((item) => planStatus(plan, blocks, item.id) !== 'done')
-  goals.sort((a, b) => planPriority(a) - planPriority(b) || a.order - b.order)
+  goals.sort((a, b) => planPriority(b) - planPriority(a) || a.order - b.order)
   const total = plan.length
   const lines: string[] = []
   let count = 0

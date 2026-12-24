@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { titleEmojis } from '../domain/emoji'
 import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, totalMinutes, type PlanStatus } from '../domain/plan'
 import { MAX_PLAN_LEVEL, type PlanItem } from '../domain/types'
-import { goalColor, hasUnscheduled, planPriority } from '../domain/universal'
+import { PRIORITY_HINT } from '../domain/priority'
+import { calendarReady, goalColor, hasUnscheduled, planPriority } from '../domain/universal'
 import type { CalendarController } from '../state/useCalendar'
 import { activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
@@ -459,10 +460,10 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
                 onClear={() => calendar.unschedulePlanItem(item.id)}
                 // Steps can repeat; a goal or milestone repeats through its steps.
                 repeat={item.repeat?.rule ?? null}
-                onRepeat={children.length === 0 && slot ? (rule) => calendar.setPlanRepeat(item.id, rule, slot.date) : undefined}
+                onRepeat={children.length === 0 && (slot || calendarReady(plan, item)) ? (rule) => calendar.setPlanRepeat(item.id, rule, slot?.date) : undefined}
                 testId={`plan-time-${item.title}`}
               />
-              {level === 1 && status !== 'done' ? <span title="Priority: 1 is do first, 10 is whenever">P{planPriority(item)}</span> : null}
+              {level === 1 && status !== 'done' ? <span title={PRIORITY_HINT}>P{planPriority(item)}</span> : null}
             </div>
           </div>
           <div className="hidden shrink-0 items-center group-focus-within:flex group-hover:flex">

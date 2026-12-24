@@ -1,7 +1,7 @@
-import { createBlock, touchBlock } from './blocks'
-import { fitIn } from './makeRoom'
+import { createBlock, isFixed, touchBlock } from './blocks'
+import { carryOver, fitIn } from './makeRoom'
 import { nowMinutes, todayISO } from './time'
-import { MIN_DURATION, type TimeBlock } from './types'
+import { DAY_MINUTES, MIN_DURATION, type TimeBlock } from './types'
 
 export interface SettledMove {
   /** The event at its new time, back to Planned. */
@@ -108,14 +108,16 @@ export const OVERRUN_GRACE = 15
 /**
  * Not ticked when its time is up: you're probably still on it. It gets another 5 minutes, again
  * and again until it's ticked, and later plans move along to make room (one thing at a time).
+ * It stops at the next fixed activity, which starts on time whatever happens.
  * Only for something that has just ended; anything older is missed, as before.
  */
-export function extendOverruns(blocks: TimeBlock[], now = new Date()): { blocks: TimeBlock[]; extended: TimeBlock[] } {
+export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: ReadonlySet<string> = new Set()): { blocks: TimeBlock[]; extended: TimeBlock[] } {
   const today = todayISO(now)
   const minute = nowMinutes(now)
   const overrun = blocks.filter((block) => {
     const end = block.startMinutes + block.durationMinutes
     return (
+      !stopped.has(block.id) &&
       block.date === today &&
       block.track === 'planned' &&
       (block.status === 'open' || block.status === 'in_progress') &&
@@ -130,7 +132,12 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date()): { blocks:
   for (const block of overrun) {
     // In 5-minute steps, until it runs past now.
     const end = block.startMinutes + block.durationMinutes
-    const newEnd = Math.min(24 * 60, end + Math.ceil((minute + 1 - end) / MIN_DURATION) * MIN_DURATION)
+    const wall = Math.min(
+      24 * 60,
+      ...next.filter((item) => item.id !== block.id && item.date === today && isFixed(item) && item.startMinutes >= end).map((item) => item.startMinutes),
+    )
+    const newEnd = Math.min(wall, end + Math.ceil((minute + 1 - end) / MIN_DURATION) * MIN_DURATION)
+    if (newEnd <= end) continue
     const longer = touchBlock(
       block,
       { durationMinutes: newEnd - block.startMinutes, overrunMinutes: (block.overrunMinutes ?? 0) + newEnd - end },
@@ -145,12 +152,15 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date()): { blocks:
         item.id !== block.id &&
         item.date === today &&
         item.track === 'planned' &&
+        !isFixed(item) &&
         (item.status === 'open' || item.status === 'in_progress') &&
         item.startMinutes >= end &&
         item.startMinutes < newEnd,
     )
     for (const item of bumped) {
-      next = next.map((entry) => (entry.id === item.id ? touchBlock(entry, { startMinutes: newEnd }, now) : entry))
+      next = next.map((entry) => 
+        entry.id !== item.id ? entry : newEnd + entry.durationMinutes > DAY_MINUTES ? carryOver(next, entry, now) : touchBlock(entry, { startMinutes: newEnd }, now),
+      )
       next = fitIn(next, item.id, now)
     }
   }

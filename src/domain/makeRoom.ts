@@ -1,6 +1,6 @@
-import { createBlock, touchBlock } from './blocks'
-import { nowMinutes, todayISO } from './time'
-import type { BlockStatus, TimeBlock } from './types'
+import { createBlock, isFixed, touchBlock } from './blocks'
+import { addDaysISO, nowMinutes, todayISO } from './time'
+import { DAY_MINUTES, type BlockStatus, type TimeBlock } from './types'
 
 export interface MadeRoom {
   /** Every other activity, with the ones in the way cut or moved. The new one is not included. */
@@ -15,6 +15,24 @@ export interface MadeRoom {
 
 const end = (block: TimeBlock) => block.startMinutes + block.durationMinutes
 
+/** Where a day starts for something carried over from the day before. */
+const MORNING = 9 * 60
+
+/** Pushed past midnight: the first free time from the next morning on, rather than piling up at the end of the day. */
+export function carryOver(blocks: TimeBlock[], block: TimeBlock, now = new Date()): TimeBlock {
+  for (let ahead = 1; ahead <= 14; ahead += 1) {
+    const date = addDaysISO(block.date, ahead)
+    let at = MORNING
+    const day = blocks.filter((item) => item.id !== block.id && item.date === date && item.status !== 'skipped').sort((a, b) => a.startMinutes - b.startMinutes)
+    for (const item of day) {
+      if (item.startMinutes >= at + block.durationMinutes) break
+      at = Math.max(at, end(item))
+    }
+    if (at + block.durationMinutes <= DAY_MINUTES) return touchBlock(block, { date, startMinutes: at }, now)
+  }
+  return block
+}
+
 /**
  * Only one activity happens at a time. When `inserted` lands on top of others on its day:
  *
@@ -22,8 +40,10 @@ const end = (block: TimeBlock) => block.startMinutes + block.durationMinutes
  *   one starts. If that activity was running, the first part is done.
  * - In the past, time can't stretch: the new one takes its minutes out of whatever it covers, and
  *   the second part resumes where it ends.
+ * - Fixed activities never move or split for something still to come; it goes around them (clearFixed).
  * - Now or later, nothing is lost: the second part resumes after the new one with all its
  *   remaining time, and any later unfinished plans in the way move along until a gap absorbs it.
+ *   What no longer fits before midnight goes to the next morning.
  */
 export function makeRoom(blocks: TimeBlock[], inserted: TimeBlock, now = new Date()): MadeRoom {
   const today = todayISO(now)
@@ -47,7 +67,7 @@ export function makeRoom(blocks: TimeBlock[], inserted: TimeBlock, now = new Dat
     block.id !== inserted.id && block.date === inserted.date && block.status !== 'skipped'
 
   // 1. Split anything the new activity starts in the middle of.
-  for (const block of next.filter((item) => inTheWay(item) && item.startMinutes < s && s < end(item))) {
+  for (const block of next.filter((item) => inTheWay(item) && item.startMinutes < s && s < end(item) && (insertedInPast || !isFixed(item)))) {
     const wasRunning = running(block)
     const restMinutes = insertedInPast ? end(block) - e : end(block) - s
     replace(
@@ -94,12 +114,14 @@ export function makeRoom(blocks: TimeBlock[], inserted: TimeBlock, now = new Dat
         cursor = end(block)
         continue
       }
-      const movable = isUnfinished(block.status) && !isPast(block.date, block.startMinutes)
+      const movable = !isFixed(block) && isUnfinished(block.status) && !isPast(block.date, block.startMinutes)
       if (movable) {
-        const moved = touchBlock(block, { startMinutes: cursor }, now)
+        const over = cursor + block.durationMinutes > DAY_MINUTES
+        const moved = over ? carryOver(next, block, now) : touchBlock(block, { startMinutes: cursor }, now)
         if (added.includes(block.id)) next = next.map((item) => (item.id === block.id ? moved : item))
         else replace(block, moved)
-        cursor = end(moved)
+        // Gone to another day: the space it would have taken is still there for a shorter one.
+        if (!over) cursor = end(moved)
       } else {
         cursor = Math.max(cursor, end(block))
       }
@@ -130,6 +152,7 @@ export function resolveOverlaps(blocks: TimeBlock[], now = new Date()): TimeBloc
   const minute = nowMinutes(now)
   const live = (block: TimeBlock) =>
     block.track === 'planned' &&
+    !isFixed(block) &&
     isUnfinished(block.status) &&
     (block.date > today || (block.date === today && end(block) > minute))
   let current = blocks
@@ -184,6 +207,7 @@ export function mergeTouchingLinks(blocks: TimeBlock[]): { blocks: TimeBlock[]; 
       last.date === block.date &&
       last.track === block.track &&
       last.status === block.status &&
+      Boolean(last.fixed) === Boolean(block.fixed) &&
       sameName(last.title, block.title) &&
       last.startMinutes + last.durationMinutes === block.startMinutes
     ) {

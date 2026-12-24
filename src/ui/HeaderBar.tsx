@@ -183,6 +183,19 @@ function SettingsMenu({ calendar }: { calendar: CalendarController }) {
               data-testid="reminders"
             />
           </label>
+          <label className="flex items-center justify-between py-1.5">
+            <span>
+              Do things for me
+              <span className="block text-xs text-muted">Plan new days, file activities, start repeats, colour goals</span>
+            </span>
+            <input
+              type="checkbox"
+              className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+              checked={calendar.data.settings.automate !== false}
+              onChange={(event) => calendar.setAutomate(event.target.checked)}
+              data-testid="automate"
+            />
+          </label>
           <div className="mt-2 space-y-0.5 border-t border-line pt-2">
             <MenuButton
               onClick={() => download(`daylisted-backup-${calendar.today}.json`, JSON.stringify(calendar.data, null, 1), 'application/json')}

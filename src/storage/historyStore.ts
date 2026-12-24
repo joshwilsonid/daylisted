@@ -1,3 +1,4 @@
+import { withHighPriorityFirst } from '../domain/priority'
 import type { AppData } from '../domain/types'
 
 /**
@@ -34,7 +35,9 @@ export async function loadHistory(): Promise<UndoHistory | null> {
       const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(KEY)
       request.onsuccess = () => {
         const value = request.result as UndoHistory | undefined
-        resolve(value && Array.isArray(value.past) && Array.isArray(value.future) ? value : null)
+        resolve(value && Array.isArray(value.past) && Array.isArray(value.future)
+          ? { past: value.past.map(withHighPriorityFirst), future: value.future.map(withHighPriorityFirst) }
+          : null)
       }
       request.onerror = () => resolve(null)
     })

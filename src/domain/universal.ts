@@ -1,6 +1,6 @@
 import { mergeTouchingLinks } from './makeRoom'
 import { fillRepeats } from './repeat'
-import { childrenOf, leavesOf, levelOf, planStatus } from './plan'
+import { childrenOf, leavesOf, levelOf, planStatus, waitingOn } from './plan'
 import { clampPriority, DEFAULT_PRIORITY, priorityOf } from './priority'
 import { createId } from './time'
 import { MAX_PLAN_LEVEL, type AppData, type PlanItem, type TimeBlock } from './types'
@@ -49,7 +49,7 @@ export function syncUniversal(data: AppData): AppData {
         // Priority belongs to the level 1 activity it is part of.
         const root = rootOf(plan, linked.id) ?? linked
         plan = plan.map((item) =>
-          item.id === root.id ? { ...item, priority: Math.min(priority, item.priority ?? 10), origin: 'plan' as const } : item.id === linked.id ? { ...item, origin: 'plan' as const } : item,
+          item.id === root.id ? { ...item, priority: Math.max(priority, item.priority ?? 1), origin: 'plan' as const } : item.id === linked.id ? { ...item, origin: 'plan' as const } : item,
         )
       } else {
         plan = [
@@ -214,7 +214,7 @@ export function hasUnscheduled(plan: PlanItem[], blocks: TimeBlock[], itemId: st
 export function unscheduledRoots(plan: PlanItem[], blocks: TimeBlock[]): PlanItem[] {
   return childrenOf(plan, null)
     .filter((item) => hasUnscheduled(plan, blocks, item.id))
-    .sort((a, b) => planPriority(a) - planPriority(b) || a.order - b.order)
+    .sort((a, b) => planPriority(b) - planPriority(a) || a.order - b.order)
 }
 
 /** The steps of an item that still need a time, in Plan order. */
@@ -226,7 +226,11 @@ export function unscheduledChildren(plan: PlanItem[], blocks: TimeBlock[], itemI
 export function nextUnscheduledStep(plan: PlanItem[], blocks: TimeBlock[]): PlanItem | null {
   for (const root of unscheduledRoots(plan, blocks)) {
     const step = leavesOf(plan, root.id).find(
-      (leaf) => calendarReady(plan, leaf) && !isOnCalendar(blocks, leaf.id) && planStatus(plan, blocks, leaf.id) !== 'done',
+      (leaf) =>
+        calendarReady(plan, leaf) &&
+        !isOnCalendar(blocks, leaf.id) &&
+        planStatus(plan, blocks, leaf.id) !== 'done' &&
+        !waitingOn(plan, blocks, leaf.id),
     )
     if (step) return step
   }

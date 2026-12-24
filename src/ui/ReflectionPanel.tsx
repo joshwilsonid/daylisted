@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatLongDate } from '../domain/time'
 import type { CalendarController } from '../state/useCalendar'
 import { InsightsDashboard } from './InsightsDashboard'
@@ -8,21 +8,38 @@ interface ReflectionPanelProps {
 }
 
 export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
-  const [questions, setQuestions] = useState<string[]>([])
-  const [answers, setAnswers] = useState<string[]>(['', '', ''])
-
+  const { provider, date, reflection } = calendar
+  const [asked, setAsked] = useState<{ date: string; questions: string[] }>({ date: '', questions: [] })
+  /** What's being typed, by box, until it is saved. */
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const summary = useRef(calendar.summary)
   useEffect(() => {
+    summary.current = calendar.summary
+  }, [calendar.summary])
+
+  // Once answered, a day keeps its questions.
+  const saved = reflection?.answers ?? []
+  const answered = saved.length > 0
+  useEffect(() => {
+    if (answered) return
     let cancelled = false
-    void calendar.provider.reflectionQuestions(calendar.summary).then((next) => {
-      if (cancelled) return
-      setQuestions(next)
-      const saved = calendar.reflection
-      setAnswers(next.map((question, index) => saved?.answers.find((item) => item.question === question)?.answer ?? saved?.answers[index]?.answer ?? ''))
+    void provider.reflectionQuestions(summary.current).then((questions) => {
+      if (!cancelled) setAsked({ date, questions })
     })
     return () => {
       cancelled = true
     }
-  }, [calendar.provider, calendar.reflection, calendar.summary])
+  }, [answered, date, provider])
+
+  const questions = answered ? saved.map((item) => item.question) : asked.date === date ? asked.questions : []
+  const keyOf = (index: number) => `${date}:${index}`
+  const answerAt = (index: number) => draft[keyOf(index)] ?? saved[index]?.answer ?? ''
+
+  const save = () => {
+    const now = questions.map((question, index) => ({ question, answer: answerAt(index) }))
+    if (now.some(({ answer }, index) => answer !== (saved[index]?.answer ?? ''))) calendar.saveReflection(now)
+    setDraft({})
+  }
 
   return (
     <section className="timeline-scroll min-h-0 flex-1 select-text overflow-auto p-6" data-testid="reflection-view">
@@ -47,33 +64,19 @@ export function ReflectionPanel({ calendar }: ReflectionPanelProps) {
               <div className="text-sm font-medium">{question}</div>
               <textarea
                 className="mt-2 h-20 w-full resize-none rounded-lg border border-line bg-paper px-3 py-2 text-sm"
-                value={answers[index] ?? ''}
+                value={answerAt(index)}
                 onChange={(event) => {
-                  const next = [...answers]
-                  next[index] = event.target.value
-                  setAnswers(next)
+                  const { value } = event.target
+                  setDraft((current) => ({ ...current, [keyOf(index)]: value }))
                 }}
+                // Saved as you leave each box, if you changed it.
+                onBlur={save}
                 data-testid={`reflection-answer-${index}`}
               />
             </label>
           ))}
         </div>
 
-        <button
-          type="button"
-          className="mt-5 rounded-xl bg-ink px-4 py-2 text-sm text-surface"
-          onClick={() =>
-            calendar.saveReflection(
-              questions.map((question, index) => ({
-                question,
-                answer: answers[index] ?? '',
-              })),
-            )
-          }
-          data-testid="save-reflection"
-        >
-          Save reflection
-        </button>
 
         {calendar.reflection ? (
           <p className="mt-3 text-sm text-muted" data-testid="reflection-saved">

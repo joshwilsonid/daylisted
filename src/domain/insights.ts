@@ -203,7 +203,7 @@ export interface GoalProgress {
 
 export interface PlanReality {
   goals: GoalProgress[]
-  /** Completion by priority band: 1–3, 4–6, 7–10. */
+  /** Completion by priority band: 8–10, 5–7, 1–4. */
   bands: { label: string; planned: number; done: number }[]
   overrunCount: number
   overrunMinutes: number
@@ -226,9 +226,9 @@ export function planVsReality(blocks: TimeBlock[], plan: PlanItem[], start: stri
   const inRange = blocks.filter((block) => block.track === 'planned' && block.status !== 'skipped' && block.date >= start && block.date <= end)
   const goals = new Map<string | null, GoalProgress>()
   const bands = [
-    { label: 'Priority 1–3', planned: 0, done: 0 },
-    { label: 'Priority 4–6', planned: 0, done: 0 },
-    { label: 'Priority 7–10', planned: 0, done: 0 },
+    { label: 'Priority 8–10', planned: 0, done: 0 },
+    { label: 'Priority 5–7', planned: 0, done: 0 },
+    { label: 'Priority 1–4', planned: 0, done: 0 },
   ]
   let overrunCount = 0
   let overrunMinutes = 0
@@ -240,12 +240,12 @@ export function planVsReality(blocks: TimeBlock[], plan: PlanItem[], start: stri
     const own = goal && (goal.origin !== 'calendar' || goal.id !== block.planItemId) ? goal : undefined
     const key = own?.id ?? null
     const priority = own ? clampPriority(own.priority ?? DEFAULT_PRIORITY) : clampPriority(goal?.priority ?? DEFAULT_PRIORITY)
-    const entry = goals.get(key) ?? { id: key, title: own?.title ?? 'One-offs', priority: own ? priority : 99, plannedMinutes: 0, doneMinutes: 0 }
+    const entry = goals.get(key) ?? { id: key, title: own?.title ?? 'One-offs', priority: own ? priority : 0, plannedMinutes: 0, doneMinutes: 0 }
     const done = block.status === 'done'
     entry.plannedMinutes += block.durationMinutes
     if (done) entry.doneMinutes += block.durationMinutes
     goals.set(key, entry)
-    const band = bands[priority <= 3 ? 0 : priority <= 6 ? 1 : 2]
+    const band = bands[priority >= 8 ? 0 : priority >= 5 ? 1 : 2]
     band.planned += block.durationMinutes
     if (done) band.done += block.durationMinutes
     if (block.overrunMinutes) {
@@ -257,7 +257,7 @@ export function planVsReality(blocks: TimeBlock[], plan: PlanItem[], start: stri
     if (!done && over) missedCount += 1
   }
   return {
-    goals: [...goals.values()].sort((a, b) => a.priority - b.priority || b.plannedMinutes - a.plannedMinutes),
+    goals: [...goals.values()].sort((a, b) => b.priority - a.priority || b.plannedMinutes - a.plannedMinutes),
     bands,
     overrunCount,
     overrunMinutes,

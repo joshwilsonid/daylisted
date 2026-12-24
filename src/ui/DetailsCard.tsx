@@ -6,7 +6,7 @@ import { PlanDetails } from './PlanDetails'
  * The one card with everything about an activity, over the calendar: opened from the calendar (that
  * slot) or from the sidebar (the activity). Only one is ever open. The X, Enter (outside a field) or Escape closes it.
  */
-export function DetailsCard({ calendar }: { calendar: CalendarController }) {
+export function DetailsCard({ calendar, onRepeatInPlan }: { calendar: CalendarController; onRepeatInPlan: (id: string) => void }) {
   const { detailsId, setDetailsId, selected, setSelectedId, plan } = calendar
   const block = selected ?? undefined
   const itemId = block ? (block.planItemId ?? null) : detailsId
@@ -74,6 +74,10 @@ export function DetailsCard({ calendar }: { calendar: CalendarController }) {
             setDetailsId(id)
           }}
           onClose={close}
+          onRepeatInPlan={(id) => {
+            close()
+            onRepeatInPlan(id)
+          }}
         />
       </div>
     </div>

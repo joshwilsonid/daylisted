@@ -1,13 +1,17 @@
 import { useState, type ReactNode } from 'react'
 import { titleEmojis } from '../domain/emoji'
-import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, subtreeIds, totalMinutes } from '../domain/plan'
-import { PRIORITIES } from '../domain/priority'
+import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, subtreeIds, totalMinutes, waitingOn } from '../domain/plan'
+import { PRIORITIES, PRIORITY_HINT } from '../domain/priority'
 import { addDaysISO, formatShortDate, shortClock } from '../domain/time'
 import type { PlanItem, TimeBlock } from '../domain/types'
-import { goalColor, planPriority, rootOf } from '../domain/universal'
+import { isFixed, isUnfinishedPlan } from '../domain/blocks'
+import { isOver } from '../domain/logPast'
+import { describeRecurrence } from '../domain/tasks'
+import { calendarReady, goalColor, planPriority, rootOf } from '../domain/universal'
 import { ColourPicker } from './ColourPicker'
 import type { CalendarController } from '../state/useCalendar'
 import { TimeFields } from './TimeEditor'
+import { PinIcon } from './PinIcon'
 import { tierName } from './tierStyle'
 
 /**
@@ -21,6 +25,7 @@ export function PlanDetails({
   block,
   onPick,
   onClose,
+  onRepeatInPlan,
 }: {
   calendar: CalendarController
   itemId: string | null
@@ -30,6 +35,8 @@ export function PlanDetails({
   onPick: (id: string) => void
   /** The card over the calendar: more room, and a bar on top with the title and an X that stays put. */
   onClose?: () => void
+  /** In Do, which is about today, repeating is only shown: this opens it in Plan. */
+  onRepeatInPlan?: (id: string) => void
 }) {
   const { plan, today } = calendar
   const item = itemId ? plan.find((entry) => entry.id === itemId) : undefined
@@ -74,11 +81,14 @@ export function PlanDetails({
   const dayName = (date: string) => (date === today ? 'Today' : date === addDaysISO(today, 1) ? 'Tomorrow' : formatShortDate(date))
   const open = status !== 'done' && status !== 'skipped'
   const planned = !block || block.track === 'planned'
+  // Fixed or provisional is about its time, so only something with a time still to come has it.
+  const timed = block ?? (children.length === 0 ? slot : null)
+  const waitsFor = item && open ? waitingOn(plan, blocks, item.id) : null
   const titleField = (
     <TitleField
       key={title}
       title={title}
-      onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }) : calendar.patchBlock(block!.id, { title: next }))}
+      onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }, block?.id) : calendar.patchBlock(block!.id, { title: next }))}
     />
   )
 
@@ -151,8 +161,8 @@ export function PlanDetails({
             <PartOf
               plan={plan}
               item={item}
-              onMove={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length)}
-              onMoveToNew={(made) => calendar.moveToNewPlanItem(item.id, made)}
+              onMove={(parentId) => calendar.movePlanItem(item.id, parentId, childrenOf(plan, parentId).length, block?.id)}
+              onMoveToNew={(made) => calendar.moveToNewPlanItem(item.id, made, block?.id)}
               needsStep={Boolean(block)}
               onLink={block ? (stepId) => calendar.linkBlockToStep(block.id, stepId) : undefined}
               onLinkNew={block ? (milestoneId, title) => calendar.linkBlockToNewStep(block.id, milestoneId, title) : undefined}
@@ -173,8 +183,6 @@ export function PlanDetails({
               defaultDate={calendar.date}
               onTime={(day, start) => calendar.moveBlock(block.id, { date: day, startMinutes: start })}
               onLength={(minutes) => calendar.resizeBlock(block.id, minutes)}
-              repeat={item?.repeat?.rule ?? null}
-              onRepeat={item && children.length === 0 ? (rule) => calendar.setPlanRepeat(item.id, rule, block.date) : undefined}
             />
           ) : (
             <TimeFields
@@ -187,9 +195,17 @@ export function PlanDetails({
               onTime={(day, start) => calendar.setPlanItemTime(item!.id, day, start)}
               onLength={(minutes) => calendar.editPlanItem(item!.id, { durationMinutes: minutes })}
               repeat={item!.repeat?.rule ?? null}
-              onRepeat={children.length === 0 && slot ? (rule) => calendar.setPlanRepeat(item!.id, rule, slot.date) : undefined}
+              onRepeat={!onRepeatInPlan && children.length === 0 && (slot || calendarReady(plan, item!)) ? (rule) => calendar.setPlanRepeat(item!.id, rule, slot?.date) : undefined}
             />
           )}
+          {onRepeatInPlan && item && children.length === 0 && (item.repeat || calendarReady(plan, item)) ? (
+            <p className="mt-3 text-xs text-muted" data-testid="repeat-note">
+              {item.repeat ? `↻ Repeats: ${describeRecurrence(item.repeat.rule, item.repeat.startDate).toLowerCase()}. ` : 'Doesn’t repeat. '}
+              <button type="button" className="text-xs text-accent underline underline-offset-2" onClick={() => onRepeatInPlan(item.id)} data-testid="repeat-in-plan">
+                {item.repeat ? 'Change in Plan' : 'Set it in Plan'}
+              </button>
+            </p>
+          ) : null}
           {!block && slots.length > 1 ? (
             <ul className="mt-3 space-y-0.5 text-xs text-muted">
               {slots.slice(0, 8).map((entry) => (
@@ -205,19 +221,49 @@ export function PlanDetails({
           ) : null}
         </Section>
 
+        {timed && isUnfinishedPlan(timed) && !isOver(timed) ? (
+          <Section label="Schedule">
+            <div className="inline-flex rounded-full border border-line p-0.5 text-sm" role="radiogroup" aria-label="Schedule">
+              {([false, true] as const).map((value) => (
+                <button
+                  key={String(value)}
+                  type="button"
+                  role="radio"
+                  aria-checked={isFixed(timed) === value}
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1 ${
+                    isFixed(timed) === value ? 'bg-accent font-medium text-accent-ink' : 'text-muted hover:text-ink'
+                  }`}
+                  onClick={() => calendar.setFixed(timed.id, value)}
+                  data-testid={value ? 'schedule-fixed' : 'schedule-provisional'}
+                >
+                  {value ? <PinIcon /> : null}
+                  {value ? 'Fixed' : 'Provisional'}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-xs text-muted" data-testid="schedule-note">
+              {isFixed(timed)
+                ? 'Stays at this time; other plans go around it. Reminds you 10 minutes before and when it starts.'
+                : waitsFor
+                  ? `Waits for “${waitsFor.title}” to be done, and moves back if that does.`
+                  : 'Can move later to make room for other things.'}
+            </p>
+          </Section>
+        ) : null}
+
         {root ? (
           <Section label={level === 1 ? 'Priority' : `Priority (from ${root.title})`}>
             <select
               className="rounded-lg border border-line bg-surface px-2 py-1 text-sm text-ink"
               value={planPriority(root)}
               onChange={(event) => calendar.setPlanPriority(item!.id, Number(event.target.value))}
-              aria-label="Priority: 1 is do first, 10 is whenever"
+              aria-label={PRIORITY_HINT}
               data-testid="plan-details-priority"
             >
               {PRIORITIES.map((value) => (
                 <option key={value} value={value}>
                   {value}
-                  {value === 1 ? ' · do first' : value === 10 ? ' · whenever' : ''}
+                  {value === 10 ? ' · do first' : value === 1 ? ' · whenever' : ''}
                 </option>
               ))}
             </select>
@@ -236,8 +282,21 @@ export function PlanDetails({
 
         {children.length ? (
           <Section label={level === 1 ? 'Milestones' : 'Steps'}>
+            {children.length > 1 ? (
+              <label className="mb-2 flex cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                  checked={Boolean(item!.ordered)}
+                  onChange={(event) => calendar.setOrdered(item!.id, event.target.checked)}
+                  data-testid="plan-details-ordered"
+                />
+                Do these in order
+                <span className="text-xs text-muted">Each waits for the one before</span>
+              </label>
+            ) : null}
             <ul className="space-y-1">
-              {children.map((child) => {
+              {children.map((child, index) => {
                 const childDone = planStatus(plan, blocks, child.id) === 'done'
                 return (
                   <li key={child.id}>
@@ -247,6 +306,7 @@ export function PlanDetails({
                       onClick={() => onPick(child.id)}
                     >
                       <span className={`min-w-0 flex-1 truncate ${childDone ? 'text-muted line-through' : ''}`}>
+                        {item!.ordered && children.length > 1 ? <span className="mr-1.5 text-muted tabular-nums">{index + 1}.</span> : null}
                         <span aria-hidden className="mr-1">
                           {titleEmojis(child.title)}
                         </span>
@@ -283,7 +343,7 @@ export function PlanDetails({
           >
             {status === 'done' ? 'Not done' : 'Mark done'}
           </button>
-          {block && planned && open ? (
+          {block && planned && open && !isFixed(block) ? (
             <button
               type="button"
               className="rounded-full border border-line px-3 py-1.5 text-sm text-ink hover:bg-raised"

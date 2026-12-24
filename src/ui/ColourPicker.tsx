@@ -1,10 +1,4 @@
-/** Goal colours, in the order of the picker's rows. */
-const GOAL_COLOURS = [
-  '#d0587e', '#ef6c3b', '#e4c441', '#3f9b5a', '#7986cb', '#b05cd0',
-  '#e95f7b', '#f28a35', '#c0ca33', '#33a68f', '#8e98d9', '#a1887f',
-  '#e2553a', '#f5a623', '#7cb342', '#4fa3e8', '#b39ddb', '#8a8a8a',
-  '#e88078', '#f6bf26', '#5fb878', '#6b8afd', '#a77bca', '#a79b8e',
-]
+import { GOAL_COLOURS } from '../domain/colours'
 
 /**
  * A colour: a swatch, none, or any colour with +. `inherited` is what "none" means for a milestone or

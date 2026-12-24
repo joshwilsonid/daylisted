@@ -76,12 +76,12 @@ describe('the Plan in the assistant', () => {
     createdAt: '2026-12-22T00:00:00.000Z',
     ...extra,
   })
-  const plan = [item('Work', null, 0, { priority: 2 }), item('Ship', 'Work', 0), item('Write tests', 'Ship', 0)]
+  const plan = [item('Work', null, 0, { priority: 9 }), item('Ship', 'Work', 0), item('Write tests', 'Ship', 0)]
   const withPlan = { ...request, plan, message: 'Put write tests on at 5' }
 
   it('lists goals, milestones and steps with p ids and their state', () => {
     const { prompt, refs } = buildAssistantPrompt(withPlan)
-    expect(prompt).toContain('p1 | goal | Work | priority 2 | has waiting steps')
+    expect(prompt).toContain('p1 | goal | Work | priority 9 | has waiting steps')
     expect(prompt).toContain('p3 | step | Write tests | 20 min | waiting')
     expect(refs.get('p3')).toBe('Write tests')
   })

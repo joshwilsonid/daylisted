@@ -1,4 +1,4 @@
-import { createBlock, touchBlock } from './blocks'
+import { createBlock, isFixed, touchBlock } from './blocks'
 import { makeRoom } from './makeRoom'
 import { leavesOf, planStatus, subtreeIds } from './plan'
 import { OVERRUN_GRACE } from './reschedule'
@@ -167,14 +167,14 @@ export interface MovedMissed {
 
 /**
  * Missed today (ended over 15 minutes ago and not ticked): move each to the next free time today,
- * highest priority first. Whatever has no room left stays where it was, in the Missed list.
+ * highest priority first. Fixed ones don't move: their time has simply gone. Whatever has no room left stays where it was, in the Missed list.
  */
 export function rescheduleMissed(blocks: TimeBlock[], plan: PlanItem[], now = new Date(), keep: ReadonlySet<string> = new Set()): MovedMissed {
   const today = todayISO(now)
   const minute = nowMinutes(now)
   const missed = blocks
-    .filter((block) => block.date === today && isOpenPlan(block) && !keep.has(block.id) && endOf(block) + OVERRUN_GRACE <= minute)
-    .sort((a, b) => priorityOf(plan, a) - priorityOf(plan, b) || a.startMinutes - b.startMinutes)
+    .filter((block) => block.date === today && isOpenPlan(block) && !isFixed(block) && !keep.has(block.id) && endOf(block) + OVERRUN_GRACE <= minute)
+    .sort((a, b) => priorityOf(plan, b) - priorityOf(plan, a) || a.startMinutes - b.startMinutes)
   let next = blocks
   const moved: TimeBlock[] = []
   for (const block of missed) {
@@ -202,7 +202,7 @@ export interface PutOff {
  */
 export function putOff(blocks: TimeBlock[], id: string, now = new Date()): PutOff | null {
   const block = blocks.find((item) => item.id === id)
-  if (!block || !isOpenPlan(block)) return null
+  if (!block || !isOpenPlan(block) || isFixed(block)) return null
   const today = todayISO(now)
   const minute = snapUp(nowMinutes(now), MIN_DURATION)
   const from = block.date === today ? Math.max(block.startMinutes, Math.min(minute, endOf(block))) : block.startMinutes
@@ -216,7 +216,7 @@ export function putOff(blocks: TimeBlock[], id: string, now = new Date()): PutOf
     .filter((item) => item.date === block.date && item.startMinutes >= cursor)
     .sort((a, b) => a.startMinutes - b.startMinutes)
   for (const item of chain) {
-    if (item.startMinutes !== cursor || !isOpenPlan(item)) break
+    if (item.startMinutes !== cursor || !isOpenPlan(item) || isFixed(item)) break
     cursor = endOf(item)
     const moved = touchBlock(item, { startMinutes: item.startMinutes - freed }, now)
     firstEnd ??= endOf(moved)
@@ -276,7 +276,10 @@ export function moveItemSlots(
     startMinutes ??
     freeGaps(next, date, planningStart(date, now), DAY_MINUTES).find((gap) => gap.end - gap.start >= Math.min(span, DAY_MINUTES))?.start ??
     planningStart(date, now)
-  const delta = start - live[0].startMinutes
+  // They move together, keeping their spacing: near midnight the whole lot stops, not each one by itself.
+  const latest = Math.max(...live.map(endOf))
+  const earliest = Math.min(...live.map((block) => block.startMinutes))
+  const delta = Math.max(-earliest, Math.min(DAY_MINUTES - latest, start - live[0].startMinutes))
   for (const block of live) {
     const moved = touchBlock(block, {
       date,

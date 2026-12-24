@@ -1,3 +1,4 @@
+import { withHighPriorityFirst } from '../domain/priority'
 import { createSampleDay } from '../domain/seed'
 import { todayISO } from '../domain/time'
 import type { AppData } from '../domain/types'
@@ -8,6 +9,7 @@ export const LEGACY_STORAGE_KEY = 'dayline.v1'
 export function emptyData(): AppData {
   return {
     version: 1,
+    highPriorityFirst: true,
     blocks: [],
     reflections: {},
     tasks: [],
@@ -36,7 +38,7 @@ function readStored(storage: ReadableStorage, key: string): AppData | null {
     const raw = storage.getItem(key)
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    return isAppData(parsed) ? parsed : null
+    return isAppData(parsed) ? withHighPriorityFirst(parsed) : null
   } catch {
     return null
   }
@@ -46,7 +48,7 @@ function readStored(storage: ReadableStorage, key: string): AppData | null {
 export function parseBackup(text: string): AppData | null {
   try {
     const parsed: unknown = JSON.parse(text)
-    return isAppData(parsed) ? withFiveMinuteSteps(parsed) : null
+    return isAppData(parsed) ? withFiveMinuteSteps(withHighPriorityFirst(parsed)) : null
   } catch {
     return null
   }

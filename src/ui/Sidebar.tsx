@@ -2,7 +2,7 @@ import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent a
 import { titleEmojis } from '../domain/emoji'
 import { addDaysISO, parseISODate, shortClock, todayISO } from '../domain/time'
 import { leavesOf, levelOf, totalMinutes } from '../domain/plan'
-import { DEFAULT_PRIORITY, PRIORITIES } from '../domain/priority'
+import { DEFAULT_PRIORITY, PRIORITIES, PRIORITY_HINT } from '../domain/priority'
 import { goalColor, isOnCalendar, planPriority, rootOf, unscheduledChildren } from '../domain/universal'
 import { upcomingBlocks } from '../domain/insights'
 import type { Activity, PlanItem, TimeBlock } from '../domain/types'
@@ -165,26 +165,6 @@ function NowAndNext({ calendar, onPickDate }: { calendar: CalendarController; on
 const DEFAULT_DOT = '#7986cb'
 
 type ListTab = 'unscheduled' | 'scheduled'
-type ScheduledRange = 'today' | 'week' | 'month'
-
-const RANGES: { id: ScheduledRange; label: string }[] = [
-  { id: 'today', label: 'Today' },
-  { id: 'week', label: 'This week' },
-  { id: 'month', label: 'This month' },
-]
-
-/** Sunday of the week `iso` is in (weeks start on Monday, as in the mini calendar). */
-function weekEnd(iso: string): string {
-  const day = parseISODate(iso).getDay()
-  return addDaysISO(iso, day === 0 ? 0 : 7 - day)
-}
-
-/** Days from `iso` to the last day of its month. */
-function daysToMonthEnd(iso: string): number {
-  const date = parseISODate(iso)
-  const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
-  return last - date.getDate()
-}
 
 const TABS: { id: ListTab; label: string }[] = [
   { id: 'unscheduled', label: 'Unscheduled' },
@@ -217,17 +197,8 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
       setTab('unscheduled')
     },
   })
-  const [range, setRange] = useState<ScheduledRange>('today')
-  // Everything not done from now to the end of this week or month, whichever is later; each range is a slice.
-  const sunday = weekEnd(calendar.today)
-  const monthEnd = addDaysISO(calendar.today, daysToMonthEnd(calendar.today))
-  const ahead = upcomingBlocks(calendar.data.blocks, calendar.today, calendar.currentMinutes, 31)
-  const ranges: Record<ScheduledRange, TimeBlock[]> = {
-    today: ahead.filter((block) => block.date === calendar.today),
-    week: ahead.filter((block) => block.date <= sunday),
-    month: ahead.filter((block) => block.date <= monthEnd),
-  }
-  const inRange = ranges[range]
+  // Do is about today: what's left of it. Other days are in Plan and on the calendar.
+  const inRange = upcomingBlocks(calendar.data.blocks, calendar.today, calendar.currentMinutes, 0).filter((block) => block.date === calendar.today)
   const counts: Record<ListTab, number> = {
     unscheduled: calendar.missed.length + calendar.unscheduled.length,
     scheduled: inRange.length,
@@ -242,7 +213,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
         priority: root ? planPriority(root) : DEFAULT_PRIORITY,
       }
     })
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .sort((a, b) => b.priority - a.priority || a.index - b.index)
 
   return (
     <section className="mt-5 flex-1" data-testid="task-lists">
@@ -290,7 +261,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
             <ActivityInput calendar={calendar} />
             {counts.unscheduled === 0 ? (
               <Hint>
-                Things to do with no time yet. Priority 1 is do first, 10 is whenever. When you finish something early, the top one starts
+                Things to do with no time yet. Priority 10 is do first, 1 is whenever. When you finish something early, the top one starts
                 next. Anything you miss lands here too.
               </Hint>
             ) : (
@@ -318,7 +289,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                   ))}
                 </ul>
                 <Hint>
-                  The Plan’s activities with no time yet, by priority: 1 is do first, 10 is whenever. Drag a row onto the calendar to give
+                  The Plan’s activities with no time yet, by priority: 10 is do first, 1 is whenever. Drag a row onto the calendar to give
                   it a time, onto another row to share its priority, or drag an activity off the calendar back here.
                 </Hint>
               </>
@@ -327,30 +298,9 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
         ) : null}
 
         {tab === 'scheduled' ? (
-          <div className="mb-2 flex gap-1" role="tablist" aria-label="Scheduled for">
-            {RANGES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={range === item.id}
-                className={`flex flex-1 items-center justify-center gap-1 rounded-full border px-2 py-1 text-xs ${
-                  range === item.id ? 'border-accent bg-accent/15 font-medium text-ink' : 'border-line text-muted hover:bg-raised hover:text-ink'
-                }`}
-                onClick={() => setRange(item.id)}
-                data-testid={`range-${item.id}`}
-              >
-                {item.label}
-                <span className="tabular-nums opacity-70">{ranges[item.id].length}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {tab === 'scheduled' ? (
           counts.scheduled === 0 ? (
             <Hint>
-              Nothing scheduled {range === 'today' ? 'for the rest of today' : range === 'week' ? 'for the rest of this week' : 'for the rest of this month'}.
+              Nothing scheduled for the rest of today.
               Drag something from Unscheduled onto the calendar, or tell the assistant.
             </Hint>
           ) : (
@@ -409,8 +359,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                 })}
               </ul>
               <Hint>
-                Everything on the calendar that isn’t done yet, {range === 'today' ? 'for the rest of today' : range === 'week' ? 'to Sunday' : 'to the end of the month'}, by
-                priority (1 first), then soonest. Click one to open it.
+                What’s left today, by priority (10 first), then soonest. Click one to open it.
               </Hint>
             </>
           )
@@ -566,8 +515,8 @@ function ActivityInput({ calendar }: { calendar: CalendarController }) {
         className="rounded bg-raised px-1 py-0.5 text-xs text-muted"
         value={priority}
         onChange={(event) => setPriority(Number(event.target.value))}
-        aria-label="Priority: 1 is do first, 10 is whenever"
-        title="Priority: 1 is do first, 10 is whenever"
+        aria-label={PRIORITY_HINT}
+        title={PRIORITY_HINT}
         data-testid="activity-priority"
       >
         {PRIORITIES.map((option) => (
@@ -839,7 +788,6 @@ function BlockTime({ calendar, block, now = false }: { calendar: CalendarControl
       onLength={(minutes) => calendar.resizeBlock(block.id, minutes)}
       onClear={() => calendar.unscheduleBlock(block.id)}
       repeat={repeatOf(calendar, block)}
-      onRepeat={block.planItemId ? (rule) => calendar.setPlanRepeat(block.planItemId!, rule, block.date) : undefined}
       testId={`block-time-${block.title}`}
     />
   )

@@ -27,11 +27,11 @@ const clock = (blocks: TimeBlock[], title: string) => {
 
 // Two goals, each goal › milestone › steps. Errands is the higher priority.
 const plan = [
-  item('Work', null, 0, { priority: 5 }),
+  item('Work', null, 0, { priority: 6 }),
   item('Ship', 'Work', 0),
   item('Write', 'Ship', 0, { durationMinutes: 60 }),
   item('Test', 'Ship', 1, { durationMinutes: 30 }),
-  item('Errands', null, 1, { priority: 1 }),
+  item('Errands', null, 1, { priority: 10 }),
   item('Post', 'Errands', 0),
   item('Letter', 'Post', 0, { durationMinutes: 15 }),
 ]

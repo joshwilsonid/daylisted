@@ -10,6 +10,7 @@ import {
   type RecurringTask,
 } from '../domain/tasks'
 import { formatShortDate, minutesToTimeInput, parseISODate, shortClock, timeInputToMinutes } from '../domain/time'
+import { RepeatingSteps } from './RepeatingSteps'
 import type { CalendarController } from '../state/useCalendar'
 
 interface TasksPanelProps {
@@ -180,6 +181,7 @@ export function TasksPanel({ calendar, startAdding = false }: TasksPanelProps) {
           </div>
         ) : null}
       </div>
+      <RepeatingSteps calendar={calendar} />
     </main>
   )
 }

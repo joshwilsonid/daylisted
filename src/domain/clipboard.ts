@@ -1,4 +1,5 @@
 import { childrenOf, levelOf, subtreeIds } from './plan'
+import { DEFAULT_PRIORITY } from './priority'
 import { createId } from './time'
 import { MAX_PLAN_LEVEL, MIN_DURATION, type PlanItem, type TimeBlock } from './types'
 
@@ -66,7 +67,7 @@ export function pastePlan(items: PlanItem[], clip: Extract<Clip, { kind: 'plan' 
       createdAt: now,
       origin: 'plan',
     }
-    if (isRoot && parentId === null) copy.priority = item.priority ?? 5
+    if (isRoot && parentId === null) copy.priority = item.priority ?? DEFAULT_PRIORITY
     if (!(isRoot && parentId === null) && copy.parentId !== null) delete copy.priority
     return copy
   })
