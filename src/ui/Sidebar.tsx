@@ -5,7 +5,7 @@ import { leavesOf, levelOf, totalMinutes } from '../domain/plan'
 import { DEFAULT_PRIORITY, PRIORITIES, PRIORITY_HINT } from '../domain/priority'
 import { goalColor, isOnCalendar, planPriority, rootOf, unscheduledChildren } from '../domain/universal'
 import { upcomingBlocks } from '../domain/insights'
-import type { Activity, PlanItem, TimeBlock } from '../domain/types'
+import { MIN_DURATION, type Activity, type PlanItem, type TimeBlock } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 import { ACTIVITY_MIME, activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
@@ -138,7 +138,7 @@ function NowAndNext({ calendar, onPickDate }: { calendar: CalendarController; on
             {titleEmojis(block.title)} {block.title}
           </span>
           <span className={`shrink-0 text-xs tabular-nums ${current ? 'opacity-80' : 'text-muted'}`}>
-            {current ? `${end - minute} min left` : shortClock(block.startMinutes)}
+            {current ? (block.overrunMinutes && end - minute <= MIN_DURATION ? 'Running over' : `${end - minute} min left`) : shortClock(block.startMinutes)}
           </span>
         </button>
       </li>

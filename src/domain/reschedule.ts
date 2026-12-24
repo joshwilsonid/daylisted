@@ -1,4 +1,4 @@
-import { createBlock, isFixed, touchBlock } from './blocks'
+import { createBlock, isFixed, isUnfinishedPlan, touchBlock } from './blocks'
 import { carryOver, fitIn } from './makeRoom'
 import { nowMinutes, todayISO } from './time'
 import { DAY_MINUTES, MIN_DURATION, type TimeBlock } from './types'
@@ -109,12 +109,13 @@ export const OVERRUN_GRACE = 15
  * Not ticked when its time is up: you're probably still on it. It gets another 5 minutes, again
  * and again until it's ticked, and later plans move along to make room (one thing at a time).
  * It stops at the next fixed activity, which starts on time whatever happens.
- * Only for something that has just ended; anything older is missed, as before.
+ * For something that has just ended, or whatever was on when the app last looked (`onNow`), however
+ * long ago that was: the computer slept, but you were still on it. Anything else older is missed.
  */
-export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: ReadonlySet<string> = new Set()): { blocks: TimeBlock[]; extended: TimeBlock[] } {
+export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: ReadonlySet<string> = new Set(), onNow: string | null = null): { blocks: TimeBlock[]; extended: TimeBlock[] } {
   const today = todayISO(now)
   const minute = nowMinutes(now)
-  const overrun = blocks.filter((block) => {
+  const ended = blocks.filter((block) => {
     const end = block.startMinutes + block.durationMinutes
     return (
       !stopped.has(block.id) &&
@@ -122,19 +123,22 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: R
       block.track === 'planned' &&
       (block.status === 'open' || block.status === 'in_progress') &&
       end <= minute &&
-      minute < end + OVERRUN_GRACE &&
+      (block.id === onNow || minute < end + OVERRUN_GRACE) &&
       end < 24 * 60
     )
   })
+  // One thing at a time: what was on is what ran over, and later plans waited for it.
+  const current = ended.find((block) => block.id === onNow)
+  const overrun = current ? [current] : ended
   if (overrun.length === 0) return { blocks, extended: [] }
   let next = blocks
   const extended: TimeBlock[] = []
   for (const block of overrun) {
-    // In 5-minute steps, until it runs past now.
+    // In 5-minute steps, until it runs past now, a fixed start, or something you did instead.
     const end = block.startMinutes + block.durationMinutes
     const wall = Math.min(
       24 * 60,
-      ...next.filter((item) => item.id !== block.id && item.date === today && isFixed(item) && item.startMinutes >= end).map((item) => item.startMinutes),
+      ...next.filter((item) => item.id !== block.id && item.date === today && (isFixed(item) || item.status === 'done') && item.startMinutes >= end).map((item) => item.startMinutes),
     )
     const newEnd = Math.min(wall, end + Math.ceil((minute + 1 - end) / MIN_DURATION) * MIN_DURATION)
     if (newEnd <= end) continue
@@ -157,6 +161,8 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: R
         item.startMinutes >= end &&
         item.startMinutes < newEnd,
     )
+    // Last first, so each one put at the front leaves them in their order.
+    bumped.sort((a, b) => b.startMinutes - a.startMinutes)
     for (const item of bumped) {
       next = next.map((entry) => 
         entry.id !== item.id ? entry : newEnd + entry.durationMinutes > DAY_MINUTES ? carryOver(next, entry, now) : touchBlock(entry, { startMinutes: newEnd }, now),
@@ -165,4 +171,23 @@ export function extendOverruns(blocks: TimeBlock[], now = new Date(), stopped: R
     }
   }
   return { blocks: next, extended }
+}
+
+/** The unfinished plan the clock is inside, if any. */
+export function activityOn(blocks: TimeBlock[], now = new Date()): TimeBlock | undefined {
+  const today = todayISO(now)
+  const minute = nowMinutes(now)
+  return blocks
+    .filter((block) => block.date === today && isUnfinishedPlan(block) && block.startMinutes <= minute && minute < block.startMinutes + block.durationMinutes)
+    .sort((a, b) => a.startMinutes - b.startMinutes)
+    .at(-1)
+}
+
+/** As drawn: something running over reaches exactly to now, though it's saved in 5-minute steps. */
+export function drawnToNow(block: TimeBlock, today: string, minute: number): TimeBlock {
+  const end = block.startMinutes + block.durationMinutes
+  const over = block.overrunMinutes && block.date === today && isUnfinishedPlan(block)
+  // Time you added yourself still shows in full.
+  if (!over || minute < end - block.overrunMinutes! || minute >= end || end - minute > MIN_DURATION) return block
+  return { ...block, durationMinutes: Math.max(MIN_DURATION, minute - block.startMinutes) }
 }

@@ -23,6 +23,17 @@ export function saveAutomated(keys: Set<string>): void {
   }
 }
 
+/** What was on when the app last looked, to carry on with it after a sleep or a reload. */
+const ON_KEY = 'daylisted.onNow'
+export function loadOnNow(today: string): string | null {
+  const [date, id] = (localStorage.getItem(ON_KEY) ?? '').split(' ')
+  return date === today && id ? id : null
+}
+export function saveOnNow(today: string, id: string | null): void {
+  if (id) localStorage.setItem(ON_KEY, `${today} ${id}`)
+  else localStorage.removeItem(ON_KEY)
+}
+
 /** The last day the app was started on, to notice a new one. */
 export const lastDay = (): string | null => localStorage.getItem(DAY_KEY)
 export const saveLastDay = (iso: string): void => localStorage.setItem(DAY_KEY, iso)

@@ -29,6 +29,8 @@ interface BlockCardProps {
   onSelect: (toggle?: boolean) => void
   onMoveStart: (event: PointerEvent<HTMLDivElement>) => void
   onResizeStart: (event: PointerEvent<HTMLButtonElement>) => void
+  /** Dragging its top edge: starts earlier or later, ending when it did. */
+  onStartEdge: (event: PointerEvent<HTMLButtonElement>) => void
   onToggleDone?: () => void
   /** Cancel it (shown with Done on anything not yet done). */
   onCancel?: () => void
@@ -50,6 +52,7 @@ export function BlockCard({
   onSelect,
   onMoveStart,
   onResizeStart,
+  onStartEdge,
   onToggleDone,
   onCancel,
 }: BlockCardProps) {
@@ -192,13 +195,41 @@ export function BlockCard({
           {parents && !parentsLine ? ` · ${parents}` : ''}
         </div>
       ) : null}
+      {/* Its edges: drag the top for when it starts, the bottom for when it ends. Marked once selected.
+          A very short one keeps its middle for moving, so its top edge works once selected. */}
+      {selected || boxHeight >= 30 ? (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`Change when ${block.title} starts`}
+          title="Drag to change when it starts"
+          className="group/edge absolute inset-x-0 top-0 h-1.5 cursor-ns-resize"
+          onPointerDown={onStartEdge}
+          data-testid="block-start-edge"
+        >
+          <EdgeMark shown={selected} className="top-0.5" />
+        </button>
+      ) : null}
       <button
         type="button"
         aria-label={`Resize ${block.title}`}
-        className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+        title="Drag to change when it ends"
+        className="group/edge absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
         onPointerDown={onResizeStart}
-      />
+        data-testid="block-end-edge"
+      >
+        <EdgeMark shown={selected} className="bottom-0.5" />
+      </button>
     </div>
+  )
+}
+
+function EdgeMark({ shown, className }: { shown: boolean; className: string }) {
+  return (
+    <span
+      className={`absolute left-1/2 h-[3px] w-8 -translate-x-1/2 rounded-full bg-current group-hover/edge:opacity-80 ${shown ? 'opacity-60' : 'opacity-0'} ${className}`}
+      aria-hidden
+    />
   )
 }
 

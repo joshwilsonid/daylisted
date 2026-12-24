@@ -2,7 +2,7 @@ import type { CalendarController } from '../state/useCalendar'
 
 /**
  * When an activity's time runs out: add more time, or tick it done. It stays until answered (or
- * dismissed); meanwhile the activity keeps going 5 minutes at a time.
+ * dismissed); meanwhile the activity keeps going with the clock.
  */
 export function TimeUpPrompt({ calendar, raised }: { calendar: CalendarController; raised: boolean }) {
   const block = calendar.timeUpId ? calendar.data.blocks.find((item) => item.id === calendar.timeUpId) : undefined

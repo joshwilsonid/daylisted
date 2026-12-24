@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createBlock, touchBlock } from './blocks'
-import { extendOverruns, finishAtNow, restoreFinished, settleMove } from './reschedule'
+import { activityOn, drawnToNow, extendOverruns, finishAtNow, restoreFinished, settleMove } from './reschedule'
 import type { BlockStatus } from './types'
 
 // 22 Dec 2026, 13:20 local time.
@@ -83,5 +83,34 @@ describe('extendOverruns', () => {
     const blocks = [plan(12 * 60, 60, 'done'), plan(10 * 60, 30), plan(14 * 60, 30)]
     expect(extendOverruns(blocks, now).extended).toEqual([])
   })
-})
 
+  it('carries on to now after a sleep, with later plans still in order after it', () => {
+    const work = { ...plan(10 * 60, 30), title: 'Work' } // ended at 10:30; it's 13:20
+    const later = [
+      { ...plan(10 * 60 + 30, 30), title: 'A' },
+      { ...plan(11 * 60, 30), title: 'B' },
+      { ...plan(13 * 60 + 5, 10), title: 'C' },
+    ]
+    const { blocks, extended } = extendOverruns([work, ...later], now, undefined, work.id)
+    expect(extended.map((b) => b.title)).toEqual(['Work'])
+    const end = 13 * 60 + 25
+    expect(blocks.map((b) => [b.title, b.startMinutes, b.durationMinutes])).toEqual(
+      expect.arrayContaining([['Work', 600, 205], ['A', end, 30], ['B', end + 30, 30], ['C', end + 60, 10]]),
+    )
+    expect(finishAtNow(extended[0], now)?.durationMinutes).toBe(200)
+  })
+
+  it('stops at something done since', () => {
+    const work = plan(10 * 60, 30)
+    const lunch = plan(12 * 60, 30, 'done')
+    expect(extendOverruns([work, lunch], now, undefined, work.id).extended[0].durationMinutes).toBe(120)
+  })
+
+  it('is drawn exactly to now, unless time was added by hand', () => {
+    const over = { ...plan(12 * 60, 85), overrunMinutes: 25 }
+    expect(drawnToNow(over, '2026-12-22', 13 * 60 + 22).durationMinutes).toBe(82)
+    const added = { ...plan(12 * 60, 115), overrunMinutes: 25 }
+    expect(drawnToNow(added, '2026-12-22', 13 * 60 + 32)).toBe(added)
+    expect(activityOn([over, plan(14 * 60, 30)], now)).toBe(over)
+  })
+})

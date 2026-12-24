@@ -47,7 +47,7 @@ import {
   startDay,
 } from '../domain/automation'
 import { logKey, logPast, type Edited, type LoggedPast } from '../domain/logPast'
-import { lastDay, loadAutomated, saveAutomated, saveLastDay } from '../storage/automationStore'
+import { lastDay, loadAutomated, loadOnNow, saveAutomated, saveLastDay, saveOnNow } from '../storage/automationStore'
 import { missedBlocks, upcomingBlocks } from '../domain/insights'
 import { changeRepeatDays, changeRepeats, setRepeat, startRepeat } from '../domain/repeat'
 import { dropIn, REMINDER_LEAD, settleSchedule } from '../domain/fixed'
@@ -56,7 +56,7 @@ import { clampPriority, DEFAULT_PRIORITY, withHighPriorityFirst } from '../domai
 import { calendarReady, nextUnscheduledStep, planPriority, rootOf, syncUniversal, unscheduledRoots } from '../domain/universal'
 import { copyBlock, pastePlan, type Clip } from '../domain/clipboard'
 import { canMove, childrenOf, leavesOf, levelOf, moveItem, newPlanItem, planStatus, predecessorsOf, subtreeIds, waitingOn } from '../domain/plan'
-import { extendOverruns, finishAtNow, restoreFinished, settleMove } from '../domain/reschedule'
+import { activityOn, extendOverruns, finishAtNow, restoreFinished, settleMove } from '../domain/reschedule'
 import { summarizeDay } from '../domain/stats'
 import { addDaysISO, createId, formatShortDate, nowMinutes, shortClock, todayISO } from '../domain/time'
 import type {
@@ -87,6 +87,8 @@ export interface Notice {
   key: string
   text: string
   undo: () => void
+  /** The activity it is about: it goes away once that one is finished. */
+  about?: string
 }
 
 /** At most this many at once; older ones make way. */
@@ -161,7 +163,8 @@ function takeOff(current: AppData, block: TimeBlock, spent: number, priority?: n
 }
 
 /** Ticked while it was on: it was cut short at now. */
-const endedNote = (block: TimeBlock) => `Done early: “${block.title}” now ends at ${shortClock(block.startMinutes + block.durationMinutes)}.`
+const endedNote = (block: TimeBlock) =>
+  `${block.overrunMinutes ? 'Done' : 'Done early'}: “${block.title}” ${block.overrunMinutes ? 'ended' : 'now ends'} at ${shortClock(block.startMinutes + block.durationMinutes)}.`
 
 export function useCalendar() {
   const [opened] = useState(() => {
@@ -275,8 +278,8 @@ export function useCalendar() {
   // Overruns the user took back: those stop growing.
   const noOverrun = useRef(new Set<string>())
   const [notices, setNotices] = useState<Notice[]>([])
-  const notify = useCallback((key: string, text: string, undoIt: () => void) => {
-    setNotices((current) => [...current.filter((notice) => notice.key !== key), { id: Date.now(), key, text, undo: undoIt }].slice(-MAX_NOTICES))
+  const notify = useCallback((key: string, text: string, undoIt: () => void, about?: string) => {
+    setNotices((current) => [...current.filter((notice) => notice.key !== key), { id: Date.now(), key, text, undo: undoIt, about }].slice(-MAX_NOTICES))
   }, [])
   const dismissNotice = useCallback((key: string) => setNotices((current) => current.filter((notice) => notice.key !== key)), [])
   /** Take one change back, leaving everything done since. */
@@ -317,9 +320,14 @@ export function useCalendar() {
           if (start.data !== from) return
         }
       }
+      // Still on what was on when the app last looked: it carries on to now, and nothing after it was missed.
+      const onNow = loadOnNow(newDay)
+      const { extended } = extendOverruns(latest.current.blocks, at, noOverrun.current, onNow)
+      const still = extended[0] ?? activityOn(latest.current.blocks, at)
+      saveOnNow(newDay, still?.id ?? null)
       // Missed today: move to the next free time, highest priority first.
       const missed = rescheduleMissed(latest.current.blocks, latest.current.plan ?? [], at, keepMissed.current)
-      if (missed.moved.length > 0 && change) {
+      if (extended.length === 0 && missed.moved.length > 0 && change) {
         const before = new Map(missed.moved.map((block) => [block.id, block]))
         change((current) => ({ ...current, blocks: rescheduleMissed(current.blocks, current.plan ?? [], at, keepMissed.current).blocks }), { quiet: true })
         const first = missed.blocks.find((block) => block.id === missed.moved[0].id)
@@ -371,18 +379,17 @@ export function useCalendar() {
           })
         }
       }
-      const { extended } = extendOverruns(latest.current.blocks, at, noOverrun.current)
       if (extended.length === 0) return
       const grew = latest.current
-      const grown = settleSchedule(syncUniversal({ ...grew, blocks: extendOverruns(grew.blocks, at, noOverrun.current).blocks }), at)
-      setData((current) => (current === grew ? grown : settleSchedule(syncUniversal({ ...current, blocks: extendOverruns(current.blocks, at, noOverrun.current).blocks }), at)))
+      const grown = settleSchedule(syncUniversal({ ...grew, blocks: extendOverruns(grew.blocks, at, noOverrun.current, onNow).blocks }), at)
+      setData((current) => (current === grew ? grown : settleSchedule(syncUniversal({ ...current, blocks: extendOverruns(current.blocks, at, noOverrun.current, onNow).blocks }), at)))
       const shifts = describeShifts(grew, grown, grown, new Set(extended.map((block) => block.id)))
       const [over] = extended
-      notify('overrun', `“${over.title}” is running over: now until ${shortClock(over.startMinutes + over.durationMinutes)}.${shifts ? ` ${shifts}` : ''}`, () => {
+      notify('overrun', `“${over.title}” is running over: extended to ${shortClock(Math.min(nowMinutes(at), over.startMinutes + over.durationMinutes))}.${shifts ? ` ${shifts}` : ''}`, () => {
         for (const block of extended) noOverrun.current.add(block.id)
         setTimeUpId(null)
         takeBack(grew, grown)
-      })
+      }, over.id)
       const fresh = extended.find((block) => !toldOverrun.current.has(block.id))
       if (fresh) {
         // Ask: more time, or done? (Until answered it keeps growing 5 minutes at a time.)
@@ -393,7 +400,13 @@ export function useCalendar() {
     }
     const first = window.setTimeout(tick, 500)
     const timer = window.setInterval(tick, 30_000)
+    // Back to the tab, or the computer woke: catch up straight away.
+    const back = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('visibilitychange', back)
     return () => {
+      document.removeEventListener('visibilitychange', back)
       window.clearTimeout(first)
       window.clearInterval(timer)
     }
@@ -1325,7 +1338,7 @@ export function useCalendar() {
           exact: true,
         })
         return { ...current, blocks: [...withFinished.map(note({ started: added.id })), added] }
-      }, { mine: [id, next.id], note: `Done early, so “${next.title}” is next, at ${shortClock(start)}.` })
+      }, { mine: [id, next.id], note: `${finished.overrunMinutes ? 'Done' : 'Done early'}, so “${next.title}” is next, at ${shortClock(start)}.` })
     },
     [completeAhead, currentMinutes, data.blocks, data.plan, data.settings.snapMinutes, dropLaterParts, isAheadOfNow, missed, patchBlock, refuseWaiting, today, update],
   )
@@ -1998,7 +2011,8 @@ export function useCalendar() {
       setTodayJump((count) => count + 1)
     },
     todayJump,
-    notices,
+    // “Running over” goes as soon as that activity is finished: its Undo would open it again.
+    notices: notices.filter((notice) => !notice.about || data.blocks.some((block) => block.id === notice.about && isUnfinishedPlan(block))),
     dismissNotice,
     setAutomate,
     changePlanRepeats,

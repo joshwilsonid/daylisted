@@ -11,6 +11,7 @@ import { ACTIVITY_MIME, activityDrag } from './activityDrag'
 import { PLAN_MIME, planDrag } from './planDrag'
 import { markUnscheduledSpot, unscheduledSpotAt } from './unscheduledDrop'
 import { isFixed } from '../domain/blocks'
+import { drawnToNow } from '../domain/reschedule'
 import { waitingOn } from '../domain/plan'
 import { BlockCard, TaskChip } from './BlockCard'
 
@@ -21,12 +22,15 @@ interface DayTimelineProps {
 
 interface DragState {
   id: string
-  mode: 'move' | 'resize'
+  /** Its whole, its bottom edge (when it ends), or its top edge (when it starts). */
+  mode: 'move' | 'resize' | 'start'
   originY: number
   startMinutes: number
   durationMinutes: number
   /** The event as it was when the drag began. */
   before: TimeBlock
+  /** Dragging the top edge: the earliest it can start, where the one before it ends. */
+  earliest?: number
   /** Dragging several picked activities together: their ids, and the earliest start and latest end. */
   group?: { ids: string[]; first: number; last: number }
 }
@@ -71,6 +75,8 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
   /** How far (in minutes) the picked group has been dragged so far: drawn live, saved on letting go. */
   const [groupDelta, setGroupDelta] = useState(0)
   const groupDeltaRef = useRef(0)
+  /** The length an edge has been dragged to: letting go can come before the calendar has caught up. */
+  const edgeLength = useRef<number | null>(null)
   const clearPicked = () => setPicked((current) => (current.size ? new Set() : current))
   // Another day: nothing picked.
   const [pickedDate, setPickedDate] = useState(calendar.date)
@@ -176,6 +182,8 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
   }, [calendar.todayJump])
 
   useEffect(() => {
+    // Not while it's being dragged, nor on letting go: the calendar would jump under the pointer.
+    if (drag || dragClick.current) return
     const node = scrollerRef.current
     const block = calendar.dayBlocks.find((item) => item.id === calendar.selectedId)
     if (!node || !block) return
@@ -184,6 +192,8 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
     if (top < node.scrollTop + 24 || bottom > node.scrollTop + node.clientHeight - 24) {
       node.scrollTop = Math.max(0, top - 80)
     }
+    // Only when the activity or the selection changes, not when a drag begins or ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [calendar.dayBlocks, calendar.selectedId, pxPerMinute])
 
   // The keyboard on a selected activity, unless the user is typing:
@@ -253,7 +263,7 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
       const first = !dragMoved.current
       if (Math.abs(event.clientY - drag.originY) > 3) dragMoved.current = true
       // Fixed: it stays where it is, and says so.
-      if (drag.mode === 'move' && !drag.group && isFixed(drag.before)) {
+      if (drag.mode !== 'resize' && !drag.group && isFixed(drag.before)) {
         if (first && dragMoved.current) calendar.tellFixed(drag.before)
         return
       }
@@ -277,8 +287,16 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
           return
         }
         calendar.patchBlock(drag.id, { startMinutes: snapTo(drag.startMinutes + deltaMinutes, snap) })
+      } else if (drag.mode === 'start') {
+        // It still ends when it did.
+        const end = drag.startMinutes + drag.durationMinutes
+        const start = Math.min(end - MIN_DURATION, Math.max(drag.earliest ?? 0, snapTo(drag.startMinutes + deltaMinutes, snap)))
+        if (!dragMoved.current) return
+        edgeLength.current = end - start
+        calendar.patchBlock(drag.id, { startMinutes: start, durationMinutes: end - start })
       } else {
         const nextDuration = Math.max(MIN_DURATION, snapTo(drag.durationMinutes + deltaMinutes, snap))
+        edgeLength.current = nextDuration
         calendar.patchBlock(drag.id, { durationMinutes: nextDuration })
       }
     }
@@ -300,14 +318,13 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
       setGhost(null)
       const spot = dropSpot.current
       dropSpot.current = null
-      if (drag.mode === 'move' && isFixed(drag.before)) {
+      if (drag.mode !== 'resize' && isFixed(drag.before)) {
         // Nothing moved.
       } else if (drag.mode === 'move' && spot) calendar.unscheduleBlock(drag.id, spot.priority)
       else if (drag.mode === 'move') calendar.settleMovedBlock(drag.id, drag.before)
-      else {
+      else if (edgeLength.current !== null) {
         // Stretched into the next activity: that one moves along.
-        const resized = calendar.data.blocks.find((block) => block.id === drag.id)
-        if (resized) calendar.resizeBlock(drag.id, resized.durationMinutes)
+        calendar.resizeBlock(drag.id, edgeLength.current)
       }
       setDrag(null)
       // Letting go after a drag also fires a click: that one shouldn't open the card.
@@ -453,6 +470,7 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     // Pressing doesn't open the card: only a click (let go without dragging) does.
     dragMoved.current = false
+    edgeLength.current = null
     // Pressing one of several picked activities drags them all, as a fixed group.
     const members =
       mode === 'move' && picked.size > 1 && picked.has(id) && !isFixed(block)
@@ -465,7 +483,11 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
           last: Math.max(...members.map((item) => item.startMinutes + item.durationMinutes)),
         }
       : undefined
-    setDrag({ id, mode, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block, group })
+    const earliest =
+      mode === 'start'
+        ? Math.max(0, ...calendar.dayBlocks.filter((item) => item.id !== id && item.status !== 'skipped' && item.startMinutes < block.startMinutes).map((item) => Math.min(block.startMinutes, item.startMinutes + item.durationMinutes)))
+        : undefined
+    setDrag({ id, mode, earliest, originY: event.clientY, startMinutes: block.startMinutes, durationMinutes: block.durationMinutes, before: block, group })
   }
 
   function onDragOver(event: DragEvent<HTMLDivElement>) {
@@ -666,17 +688,18 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
                 )
               }
               const block = item.block
+              const drawn = drag?.id === block.id ? block : drawnToNow(block, calendar.today, calendar.currentMinutes)
               const selected = calendar.selectedId === block.id || picked.has(block.id)
               return (
                 <BlockCard
                   key={block.id}
-                  block={block}
+                  block={drawn}
                   parents={parentsOf(block)}
                   goal={goalColor(calendar.plan, block.planItemId)}
                   waitsFor={block.planItemId && block.status === 'open' ? waitingOn(calendar.plan, calendar.data.blocks, block.planItemId)?.title : undefined}
                   past={calendar.date < calendar.today || (isToday && block.startMinutes + block.durationMinutes <= calendar.currentMinutes)}
                   top={(block.startMinutes + (drag?.group?.ids.includes(block.id) ? groupDelta : 0)) * pxPerMinute}
-                  height={block.durationMinutes * pxPerMinute}
+                  height={drawn.durationMinutes * pxPerMinute}
                   left={left}
                   width={width}
                   zIndex={selected ? 30 : 1 + depth}
@@ -703,6 +726,7 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
                     if (!dragClick.current) calendar.setSelectedId(block.id)
                   }}
                   onMoveStart={(event) => startDrag(block.id, 'move', event)}
+                  onStartEdge={(event) => startDrag(block.id, 'start', event)}
                   onResizeStart={(event) => startDrag(block.id, 'resize', event)}
                   onToggleDone={() => calendar.toggleBlockDone(block.id)}
                   onCancel={() => calendar.setStatus(block.id, 'skipped')}
