@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { emojisFor } from '../domain/emoji'
+import { suggestRepeats, type RepeatSuggestion } from '../domain/suggest'
 import {
-  completionsWithin,
+  dayProgress,
   describeDue,
   describeRecurrence,
   MONDAY_FIRST,
   WEEKDAY_LABELS,
+  weekProgress,
   type DueTone,
   type Recurrence,
   type RecurringTask,
 } from '../domain/tasks'
 import { formatShortDate, minutesToTimeInput, parseISODate, shortClock, timeInputToMinutes } from '../domain/time'
+import { RepeatCount } from './RepeatCount'
 import { RepeatingSteps } from './RepeatingSteps'
 import type { CalendarController } from '../state/useCalendar'
 
@@ -86,6 +90,11 @@ export function TasksPanel({ calendar, startAdding = false }: TasksPanelProps) {
         {adding ? (
           <NewTaskRow
             today={today}
+            suggest={(text) => suggestRepeats(calendar.plan, calendar.data.blocks, text, today, calendar.currentMinutes)}
+            onRepeat={(id, input) => {
+              calendar.repeatExisting(id, input.recurrence, input.startDate, input.time)
+              setAdding(false)
+            }}
             onCancel={() => setAdding(false)}
             onCreate={(input) => {
               calendar.addTask(input)
@@ -200,7 +209,8 @@ function TaskRow({
   onOpen: () => void
 }) {
   const due = describeDue(task.nextDue, today)
-  const recent = completionsWithin(task, today, 7)
+  const day = dayProgress(task, today)
+  const week = weekProgress(task, today)
 
   return (
     <li
@@ -233,7 +243,9 @@ function TaskRow({
             <span aria-hidden>↻</span>
             {describeRecurrence(task.recurrence, task.startDate)}
           </span>
-          {recent > 0 ? <span className="text-[11px] text-muted">{recent}× this week</span> : null}
+          <span className="text-[11px] text-muted tabular-nums" data-testid="task-progress">
+            {[day.of > 1 && day.due <= today ? `${day.done}/${day.of} today` : '', week.of > 1 || week.done ? `${week.done}/${Math.max(week.of, week.done)} this week` : ''].filter(Boolean).join(' · ')}
+          </span>
         </div>
       </div>
     </li>
@@ -242,10 +254,16 @@ function TaskRow({
 
 function NewTaskRow({
   today,
+  suggest,
+  onRepeat,
   onCreate,
   onCancel,
 }: {
   today: string
+  /** Activities there already that match what's typed. */
+  suggest: (text: string) => RepeatSuggestion[]
+  /** An activity was picked: it repeats itself, rather than a second copy of it. */
+  onRepeat: (id: string, input: { recurrence: Recurrence; startDate: string; time?: number }) => void
   onCreate: (input: { title: string; notes?: string; recurrence: Recurrence; startDate: string; time?: number }) => void
   onCancel: () => void
 }) {
@@ -253,12 +271,24 @@ function NewTaskRow({
   const [recurrence, setRecurrence] = useState<Recurrence>({ every: 1, unit: 'day', weekdays: [] })
   const [startDate, setStartDate] = useState(today)
   const [time, setTime] = useState<number | undefined>(undefined)
+  const [picked, setPicked] = useState<RepeatSuggestion | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const options = picked ? [] : suggest(title)
+
+  function pick(option: RepeatSuggestion) {
+    setPicked(option)
+    setTitle(option.title)
+    // It keeps the day and time it has, unless they're changed here.
+    setStartDate(option.next?.date ?? today)
+    setTime(option.next?.startMinutes)
+    inputRef.current?.focus()
+  }
 
   useEffect(() => inputRef.current?.focus(), [])
 
   function submit() {
     if (!title.trim()) return onCancel()
+    if (picked) return onRepeat(picked.id, { recurrence, startDate, time })
     onCreate({ title, recurrence, startDate, time })
   }
 
@@ -271,7 +301,15 @@ function NewTaskRow({
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
           placeholder="Title"
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={(event) => {
+            setTitle(event.target.value)
+            // Another name means something else, without the picked one's day and time.
+            if (picked) {
+              setPicked(null)
+              setStartDate(today)
+              setTime(undefined)
+            }
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') submit()
             if (event.key === 'Escape') onCancel()
@@ -280,7 +318,35 @@ function NewTaskRow({
         />
       </div>
       <div className="mt-3 pl-8">
+        {options.length ? (
+          <div className="mb-3" role="group" aria-label="Your activities" data-testid="repeat-suggestions">
+            <div className="mb-1.5 text-xs text-muted">Your activities</div>
+            <div className="flex flex-wrap gap-1.5">
+              {options.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className="flex max-w-full items-baseline gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs hover:border-accent"
+                  onClick={() => pick(option)}
+                  title={option.path || undefined}
+                  data-testid={`repeat-suggest-${option.title}`}
+                >
+                  <span className="truncate">
+                    {emojisFor(option.title, option.emoji)} {option.title}
+                  </span>
+                  {option.next ? (
+                    <span className="shrink-0 text-muted">
+                      {option.next.date === today ? '' : `${formatShortDate(option.next.date)}, `}
+                      {shortClock(option.next.startMinutes)}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <RecurrencePicker
+          noTimeHint={picked ? (picked.next ? 'Keeps the time it has.' : 'Optional. Goes in your first free time.') : undefined}
           recurrence={recurrence}
           startDate={startDate}
           time={time}
@@ -411,6 +477,7 @@ function RecurrencePicker({
   recurrence,
   startDate,
   time,
+  noTimeHint = 'Optional. Timed tasks show at that time on the calendar.',
   onChange,
   onStartChange,
   onTimeChange,
@@ -418,6 +485,7 @@ function RecurrencePicker({
   recurrence: Recurrence
   startDate: string
   time?: number
+  noTimeHint?: string
   onChange: (recurrence: Recurrence) => void
   onStartChange: (startDate: string) => void
   onTimeChange: (time: number | undefined) => void
@@ -430,6 +498,7 @@ function RecurrencePicker({
         {PRESETS.map((preset) => {
           const rule = preset.rule(startDate)
           const active = sameRule(rule, recurrence)
+          const often = { perDay: recurrence.perDay, times: recurrence.times }
           return (
             <button
               key={preset.label}
@@ -437,13 +506,15 @@ function RecurrencePicker({
               className={`rounded-full border px-3 py-1 text-xs ${
                 active ? 'border-accent bg-accent text-accent-ink' : 'border-line bg-surface hover:border-accent'
               }`}
-              onClick={() => onChange(rule)}
+              onClick={() => onChange({ ...rule, ...often })}
             >
               {preset.label}
             </button>
           )
         })}
       </div>
+
+      <RepeatCount rule={recurrence} date={startDate} onChange={onChange} />
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted">Every</span>
@@ -524,7 +595,7 @@ function RecurrencePicker({
             Any time
           </button>
         ) : (
-          <span className="text-xs text-muted">Optional. Timed tasks show at that time on the calendar.</span>
+          <span className="text-xs text-muted">{noTimeHint}</span>
         )}
       </div>
 

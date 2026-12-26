@@ -4,7 +4,7 @@ import { addDaysISO, parseISODate, weekStart } from '../domain/time'
 import { parseBackup } from '../storage/localStorageAdapter'
 import type { CalendarController } from '../state/useCalendar'
 
-export type AppMode = 'day' | 'plan' | 'tasks' | 'reflect'
+export type AppMode = 'day' | 'plan' | 'tasks' | 'reflect' | 'insights'
 
 interface HeaderBarProps {
   calendar: CalendarController
@@ -20,6 +20,7 @@ const MODES: { id: AppMode; label: string }[] = [
   { id: 'reflect', label: 'Reflect' },
   { id: 'day', label: 'Do' },
   { id: 'plan', label: 'Plan' },
+  { id: 'insights', label: 'Insights' },
 ]
 
 /** 21 – 27 Dec 2026, Monday to Sunday (short months, so it fits beside the clock). */

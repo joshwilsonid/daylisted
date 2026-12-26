@@ -65,7 +65,7 @@ body {
   user-select: none;
 }
 
-/* Text you type can still be selected (and chat messages and Reflect: see select-text there). */
+/* Text you type can still be selected (and notifications and Reflect: see select-text there). */
 input,
 textarea {
   -webkit-user-select: text;

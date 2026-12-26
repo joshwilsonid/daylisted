@@ -2,13 +2,16 @@ import { Notices } from './ui/Notices'
 import { FixedReminder } from './ui/FixedReminder'
 import { TimeUpPrompt } from './ui/TimeUpPrompt'
 import { useEffect, useState } from 'react'
+import { useImprovements } from './state/useImprovements'
 import { useCalendar } from './state/useCalendar'
+import type { TimeBlock } from './domain/types'
 import { AgentBar } from './ui/AgentBar'
 import { DayTimeline } from './ui/DayTimeline'
 import { DetailsCard } from './ui/DetailsCard'
 import { PlanDetails } from './ui/PlanDetails'
 import { HeaderBar, type AppMode } from './ui/HeaderBar'
 import { PlanPanel } from './ui/PlanPanel'
+import { InsightsPanel } from './ui/InsightsPanel'
 import { ReflectionPanel } from './ui/ReflectionPanel'
 import { Sidebar } from './ui/Sidebar'
 import { WeekView } from './ui/WeekView'
@@ -25,6 +28,7 @@ export default function App() {
   // Opens on Do: today's calendar is where the day happens.
   const [mode, setMode] = useState<AppMode>('day')
   useClipboard(calendar, mode)
+  const improvements = useImprovements(calendar, mode === 'insights')
   // Shown once on a first visit; after that from ? or the ? button.
   const [helpOpen, setHelpOpen] = useState(() => localStorage.getItem(SEEN_HELP_KEY) === null)
   useEffect(() => {
@@ -59,6 +63,14 @@ export default function App() {
     // Do is about today, whatever day was being looked at before.
     if (next === 'day') calendar.goToday()
     setMode(next)
+  }
+  /** Open one time an activity was done: its card, on its day in Do. */
+  function openTime(block: TimeBlock) {
+    setWeek(false)
+    calendar.setDate(block.date)
+    calendar.setDetailsId(null)
+    calendar.setSelectedId(block.id)
+    setMode('day')
   }
   /** Repeating is set in Plan: open it there. */
   function repeatInPlan(id: string) {
@@ -101,12 +113,12 @@ export default function App() {
                     setWeek(false)
                   }}
                 />
-                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} />
+                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} onOpenTime={openTime} />
               </>
             ) : mode === 'day' ? (
               <>
                 <DayTimeline calendar={calendar} onOpenTasks={() => changeMode('tasks')} />
-                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} />
+                <DetailsCard calendar={calendar} onRepeatInPlan={repeatInPlan} onOpenTime={openTime} />
               </>
             ) : mode === 'plan' ? (
               // The Plan, with the details of the picked activity beside it.
@@ -153,11 +165,14 @@ export default function App() {
                     calendar={calendar}
                     itemId={calendar.plan.filter((item) => calendar.planPicked.has(item.id)).at(-1)?.id ?? null}
                     onPick={(id) => calendar.setPlanPicked(new Set([id]))}
+                    onOpenTime={openTime}
                   />
                 </aside>
               </div>
             ) : mode === 'tasks' ? (
               <TasksPanel calendar={calendar} />
+            ) : mode === 'insights' ? (
+              <InsightsPanel improvements={improvements} />
             ) : (
               <ReflectionPanel calendar={calendar} />
             )}
@@ -209,6 +224,9 @@ export default function App() {
               </li>
               <li>
                 <b>Undo a whole group:</b> drag down the hours (or ⌘-click) to select activities, then <b>Unschedule</b> or Backspace.
+              </li>
+              <li>
+                <b>Insights</b> sums up how to improve each activity, from your answers to “How can the experience be improved?” in its notes.
               </li>
               <li>Tell the assistant anything: “schedule my Launch steps this afternoon”, “I had a call from 2 to 2:30”.</li>
               <li>Right-click a Plan row for more. ⌘Z undoes anything. ⚙ has backups and reminders.</li>

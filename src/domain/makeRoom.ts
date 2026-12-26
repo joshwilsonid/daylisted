@@ -211,7 +211,11 @@ export function mergeTouchingLinks(blocks: TimeBlock[]): { blocks: TimeBlock[]; 
       sameName(last.title, block.title) &&
       last.startMinutes + last.durationMinutes === block.startMinutes
     ) {
-      grown.set(last.id, { ...last, durationMinutes: last.durationMinutes + block.durationMinutes })
+      // What was written about either stays.
+      const both = (a?: string, b?: string) => [...new Set([a?.trim(), b?.trim()].filter(Boolean))].join('\n')
+      const improve = both(last.improve, block.improve)
+      const notes = both(last.notes, block.notes)
+      grown.set(last.id, { ...last, durationMinutes: last.durationMinutes + block.durationMinutes, ...(improve ? { improve } : {}), ...(notes ? { notes } : {}) })
       gone.add(block.id)
       if (block.planItemId && last.planItemId && block.planItemId !== last.planItemId) absorbed.set(block.planItemId, last.planItemId)
       continue

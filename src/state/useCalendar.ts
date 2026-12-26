@@ -27,6 +27,7 @@ import {
 import { createSampleDay } from '../domain/seed'
 import {
   completeTask as completeTaskOccurrence,
+  dayProgress,
   createTask,
   describeRecurrence,
   patchTask,
@@ -49,12 +50,13 @@ import {
 import { logKey, logPast, type Edited, type LoggedPast } from '../domain/logPast'
 import { lastDay, loadAutomated, loadOnNow, saveAutomated, saveLastDay, saveOnNow } from '../storage/automationStore'
 import { missedBlocks, upcomingBlocks } from '../domain/insights'
-import { changeRepeatDays, changeRepeats, setRepeat, startRepeat } from '../domain/repeat'
+import { changeRepeatDays, changeRepeats, isSameSession, repeatFrom, setRepeat, startRepeat } from '../domain/repeat'
 import { dropIn, REMINDER_LEAD, settleSchedule } from '../domain/fixed'
 import { fitIn, makeRoom, resolveOverlaps } from '../domain/makeRoom'
 import { clampPriority, DEFAULT_PRIORITY, withHighPriorityFirst } from '../domain/priority'
 import { calendarReady, nextUnscheduledStep, planPriority, rootOf, syncUniversal, unscheduledRoots } from '../domain/universal'
 import { copyBlock, pastePlan, type Clip } from '../domain/clipboard'
+import { addUnknownStep } from '../domain/unknown'
 import { canMove, childrenOf, leavesOf, levelOf, moveItem, newPlanItem, planStatus, predecessorsOf, subtreeIds, waitingOn } from '../domain/plan'
 import { activityOn, extendOverruns, finishAtNow, restoreFinished, settleMove } from '../domain/reschedule'
 import { summarizeDay } from '../domain/stats'
@@ -86,13 +88,30 @@ export interface Notice {
   id: number
   key: string
   text: string
-  undo: () => void
+  /** Missing on a plain answer, which changed nothing. */
+  undo?: () => void
   /** The activity it is about: it goes away once that one is finished. */
   about?: string
+  /** Stays up until answered or dismissed: a question, or an answer too long to read in passing. */
+  stays?: boolean
+  /** Answers to a question it asks. */
+  choices?: { label: string; run: () => void }[]
+  /** Called when it is closed without an answer. */
+  onClose?: () => void
+}
+
+/** Room for one more message: the oldest makes way, but one still waiting for an answer is kept. */
+function withNotice(current: Notice[], notice: Notice): Notice[] {
+  const next = [...current.filter((entry) => entry.key !== notice.key), notice]
+  if (next.length <= MAX_NOTICES) return next
+  const oldest = next.find((entry) => !entry.stays) ?? next[0]
+  return next.filter((entry) => entry !== oldest)
 }
 
 /** At most this many at once; older ones make way. */
 const MAX_NOTICES = 4
+/** The assistant's latest answer or question. */
+export const REPLY_KEY = 'assistant-reply'
 /** Nothing is done automatically before this hour on a new day: late nights belong to the day before. */
 const DAY_TURNS = 5 * 60
 
@@ -165,6 +184,10 @@ function takeOff(current: AppData, block: TimeBlock, spent: number, priority?: n
 /** Ticked while it was on: it was cut short at now. */
 const endedNote = (block: TimeBlock) =>
   `${block.overrunMinutes ? 'Done' : 'Done early'}: “${block.title}” ${block.overrunMinutes ? 'ended' : 'now ends'} at ${shortClock(block.startMinutes + block.durationMinutes)}.`
+
+/** When a repeating activity starts each day: all its times, or the one it has. */
+const clockTimes = (plan: PlanItem[], id: string, start: number) =>
+  (plan.find((item) => item.id === id)?.repeat?.rule.times ?? [start]).map(shortClock).join(', ')
 
 export function useCalendar() {
   const [opened] = useState(() => {
@@ -279,7 +302,12 @@ export function useCalendar() {
   const noOverrun = useRef(new Set<string>())
   const [notices, setNotices] = useState<Notice[]>([])
   const notify = useCallback((key: string, text: string, undoIt: () => void, about?: string) => {
-    setNotices((current) => [...current.filter((notice) => notice.key !== key), { id: Date.now(), key, text, undo: undoIt, about }].slice(-MAX_NOTICES))
+    setNotices((current) => withNotice(current, { id: Date.now(), key, text, undo: undoIt, about }))
+  }, [])
+  /** What the assistant has to say. Changes each keep their own message; anything else replaces the last reply. */
+  const tell = useCallback((notice: Pick<Notice, 'text' | 'undo' | 'stays' | 'choices' | 'onClose'>) => {
+    const id = Date.now()
+    setNotices((current) => withNotice(current, { ...notice, id, key: notice.undo ? `assistant-${id}` : REPLY_KEY }))
   }, [])
   const dismissNotice = useCallback((key: string) => setNotices((current) => current.filter((notice) => notice.key !== key)), [])
   /** Take one change back, leaving everything done since. */
@@ -708,17 +736,31 @@ export function useCalendar() {
       status?: BlockStatus
       exact?: boolean
       select?: boolean
+      /** Said in a message with Undo, once it's in. */
+      note?: string
+      /** From the AI prompt: a step whose goal and milestone aren't known. */
+      unknown?: boolean
     }) => {
-      const { select = true, ...blockInput } = input
+      const { select = true, note, unknown = false, ...blockInput } = input
+      const step: PlanItem | null = unknown ? { ...newPlanItem([], input.title, null, input.durationMinutes), origin: 'calendar' } : null
       const block = createBlock({
         date,
         snapMinutes: data.settings.snapMinutes,
         ...blockInput,
+        ...(step ? { planItemId: step.id } : {}),
       })
       // One activity at a time: anything it lands on is split around it or moved along.
       const room = makeRoom(data.blocks, block)
       const moved = whyMoved(block, [...room.blocks, block])
-      update((current) => ({ ...current, blocks: [...makeRoom(current.blocks, block).blocks, block] }), { mine: [block.id], note: moved ?? undefined })
+      update((current) => ({
+        ...current,
+        blocks: [...makeRoom(current.blocks, block).blocks, block],
+        plan: step ? addUnknownStep(current.plan ?? [], step) : current.plan,
+      }), {
+        mine: [block.id],
+        note: [note, moved].filter(Boolean).join(' ') || undefined,
+        ...(note ? { key: `assistant-${block.id}` } : {}),
+      })
       if (select) setSelectedId(block.id)
       return block
     },
@@ -753,7 +795,7 @@ export function useCalendar() {
   )
 
   const patchBlock = useCallback(
-    (id: string, patch: Partial<TimeBlock>) => {
+    (id: string, patch: Partial<TimeBlock>, note?: string) => {
       update((current) => {
         const block = current.blocks.find((item) => item.id === id)
         const renamed = patch.title !== undefined && block?.planItemId && patch.title !== block.title
@@ -779,7 +821,7 @@ export function useCalendar() {
               : current.plan,
         }
         // Mid-drag nothing else moves yet: letting go settles it.
-      }, { settle: patch.startMinutes === undefined && patch.durationMinutes === undefined, mine: [id] })
+      }, { settle: patch.startMinutes === undefined && patch.durationMinutes === undefined, mine: [id], note })
     },
     [update],
   )
@@ -921,11 +963,11 @@ export function useCalendar() {
    */
   const dropLaterParts = useCallback(
     (blocks: TimeBlock[], finishedIds: Set<string>) => {
-      const items = new Set(blocks.filter((block) => finishedIds.has(block.id) && block.planItemId).map((block) => block.planItemId))
+      const finished = blocks.filter((block) => finishedIds.has(block.id))
       const isLaterPart = (block: TimeBlock) =>
         !finishedIds.has(block.id) &&
-        !!block.planItemId &&
-        items.has(block.planItemId) &&
+        // Another day's repeat, or a later time's, isn't a part of this one: it stays.
+        finished.some((entry) => isSameSession(data.plan ?? [], entry, block)) &&
         block.track === 'planned' &&
         block.status === 'open' &&
         (block.date > today || (block.date === today && block.startMinutes >= currentMinutes))
@@ -946,7 +988,7 @@ export function useCalendar() {
             : block,
         )
     },
-    [currentMinutes, today],
+    [currentMinutes, data.plan, today],
   )
 
   /**
@@ -955,6 +997,15 @@ export function useCalendar() {
    */
   const completeAhead = useCallback(
     (block: TimeBlock) => {
+      if (block.improve?.trim() || (data.plan ?? []).some((item) => item.id === block.planItemId && item.repeat)) {
+        // One of its repeats: just that one is done, and counts for its day. The others stay.
+        // One with something written about it stays too, or Insights would lose the answer.
+        update((current) => ({ ...current, blocks: current.blocks.map((item) => (item.id === block.id ? touchBlock(item, { status: 'done' }) : item)) }), {
+          mine: [block.id],
+          note: `Done ahead of time: “${block.title}”, ${shortClock(block.startMinutes)}.`,
+        })
+        return
+      }
       const isAhead = (item: TimeBlock) =>
         item.track === 'planned' &&
         item.status === 'open' &&
@@ -995,14 +1046,15 @@ export function useCalendar() {
     [currentMinutes, today],
   )
 
+  /** Returns false (having said why) when it has to wait for an earlier step. `note` is said with an Undo. */
   const setStatus = useCallback(
-    (id: string, status: BlockStatus) => {
+    (id: string, status: BlockStatus, note?: string): boolean => {
       // Done while it's still on: it's finished now, so it ends now and frees the rest of its time.
       const block = data.blocks.find((item) => item.id === id)
-      if (status === 'done' && block?.status !== 'done' && refuseWaiting(block?.planItemId)) return
+      if (status === 'done' && block?.status !== 'done' && refuseWaiting(block?.planItemId)) return false
       if (status === 'done' && block && block.status !== 'done' && isAheadOfNow(block)) {
         completeAhead(block)
-        return
+        return true
       }
       const finished = status === 'done' && block ? finishAtNow(block) : null
       if (finished) {
@@ -1010,16 +1062,17 @@ export function useCalendar() {
           ...current,
           blocks: dropLaterParts(current.blocks.map((item) => (item.id === id ? finished : item)), new Set([id])),
         }), { mine: [id], note: endedNote(finished) })
-        return
+        return true
       }
       if (block?.status === 'done' && status !== 'done' && block.finishedEarly) {
         update((current) => ({
           ...current,
           blocks: restoreFinished(current.blocks, id).map((item) => (item.id === id ? touchBlock(item, { status }) : item)),
         }))
-        return
+        return true
       }
-      patchBlock(id, { status })
+      patchBlock(id, { status }, note)
+      return true
     },
     [completeAhead, data.blocks, dropLaterParts, isAheadOfNow, patchBlock, refuseWaiting, update],
   )
@@ -1044,7 +1097,11 @@ export function useCalendar() {
 
   const undoAssistant = useCallback(
     (undo: AssistantUndo) => {
-      update((current) => ({ ...current, blocks: revertAssistantChanges(current.blocks, undo), plan: undo.plan ?? current.plan }), { quiet: true })
+      update((current) => {
+        // Only this turn's changes to the Plan: anything added since stays.
+        const plan = undo.plan ? revertChange(current, { ...current, plan: undo.plan }, { ...current, plan: undo.planAfter }).plan : current.plan
+        return { ...current, blocks: revertAssistantChanges(current.blocks, undo), plan }
+      }, { quiet: true })
       setSelectedId(null)
       showToast('Undid the assistant’s changes.')
     },
@@ -1052,7 +1109,7 @@ export function useCalendar() {
   )
 
   const applyParsedDraft = useCallback(
-    (draft: ParsedBlockDraft) => {
+    (draft: ParsedBlockDraft, note: string) => {
       const block = addBlock({
         track: draft.track,
         date: draft.date ?? date,
@@ -1063,17 +1120,18 @@ export function useCalendar() {
         status: draft.track === 'actual' ? 'done' : 'open',
         exact: true,
         select: false,
+        unknown: true,
+        note,
       })
-      showToast(draft.explanation)
       // Show the day the block went on, so it does not vanish from view.
       if (draft.date && draft.date !== date) setDate(draft.date)
       return block
     },
-    [addBlock, date, showToast],
+    [addBlock, date],
   )
 
   const addCoachStarter = useCallback(
-    (result: CoachResult) => {
+    (result: CoachResult, note: string) => {
       const start = findNextFreeSlot(
         data.blocks,
         date,
@@ -1090,11 +1148,12 @@ export function useCalendar() {
         source: 'coach',
         notes: `Unstick: ${result.task}`,
         select: false,
+        unknown: true,
+        note,
       })
-      showToast('Added a 10-minute starter to the planned track.')
       return block
     },
-    [addBlock, data.blocks, data.settings.snapMinutes, date, showToast],
+    [addBlock, data.blocks, data.settings.snapMinutes, date],
   )
 
   const saveReflection = useCallback(
@@ -1144,7 +1203,9 @@ export function useCalendar() {
     (id: string) => {
       const task = tasks.find((item) => item.id === id)
       updateTasks((current) => current.map((item) => (item.id === id ? completeTaskOccurrence(item, today) : item)))
-      if (task) showToast(`Done: “${task.title}”. Next one is scheduled.`)
+      if (!task) return
+      const { done, of } = dayProgress(task, today)
+      showToast(done + 1 < of ? `Done ${done + 1} of ${of}: “${task.title}”.` : `Done: “${task.title}”. Next one is scheduled.`)
     },
     [showToast, tasks, today, updateTasks],
   )
@@ -1370,7 +1431,12 @@ export function useCalendar() {
     (id: string, patch: Partial<Pick<PlanItem, 'title' | 'durationMinutes'>>, blockId?: string) => {
       update((current) => ({
         ...current,
-        plan: (current.plan ?? []).map((item) => (item.id === id ? { ...item, ...patch } : item)),
+        plan: (current.plan ?? []).map((item, _, items) =>
+          item.id === id
+            ? // A goal or milestone given a real name (instead of Unknown) stays, even once it's empty.
+              { ...item, ...patch, ...(patch.title !== undefined && items.some((entry) => entry.parentId === id) ? { origin: 'plan' as const } : {}) }
+            : item,
+        ),
         blocks: current.blocks.map((block) => {
           if (block.planItemId !== id) return block
           let next = patch.title === undefined ? block : touchBlock(block, { title: patch.title })
@@ -1469,7 +1535,10 @@ export function useCalendar() {
         linkBlockToStep(blockId, existing.id)
         return
       }
-      const step: PlanItem = { ...newPlanItem(plan, name, milestoneId, block.durationMinutes), origin: 'plan' }
+      // Still the same activity under another milestone: it keeps the emojis chosen for it.
+      const was = plan.find((entry) => entry.id === block.planItemId)
+      const emoji = was?.title.trim().toLowerCase() === name.toLowerCase() ? was.emoji : undefined
+      const step: PlanItem = { ...newPlanItem(plan, name, milestoneId, block.durationMinutes), origin: 'plan', emoji }
       linkBlockToStep(blockId, step.id, step)
     },
     [data.blocks, linkBlockToStep, plan],
@@ -1585,6 +1654,17 @@ export function useCalendar() {
 
   const togglePlanDone = useCallback(
     (id: string) => {
+      const chosen = plan.find((item) => item.id === id)
+      if (chosen?.repeat) {
+        // It's never finished for good: this ticks today's next one, or unticks today's last one.
+        const own = data.blocks
+          .filter((block) => block.planItemId === id && block.track === 'planned' && block.date === today)
+          .sort((a, b) => a.startMinutes - b.startMinutes)
+        const next = own.find(isUnfinishedPlan) ?? own.findLast((block) => block.status === 'done')
+        if (next) toggleBlockDone(next.id)
+        else showToast(`“${chosen.title}” isn’t due today.`)
+        return
+      }
       const done = planStatus(plan, data.blocks, id) === 'done'
       if (!done && refuseWaiting(id)) return
       const ids = new Set(subtreeIds(plan, id))
@@ -1612,8 +1692,11 @@ export function useCalendar() {
           )
           const later = new Set(dropLaterParts(current.blocks, new Set(runningNow.map((block) => block.id))).map((block) => block.id))
           const finishedNow = new Set<string>()
+          const repeats = new Set(plan.filter((item) => item.repeat).map((item) => item.id))
           const next = current.blocks.filter((block) => later.has(block.id)).map((block) => {
             if (!block.planItemId || !ids.has(block.planItemId) || block.status === 'skipped') return block
+            // Its repeats on other days, and later today, are still to do.
+            if (repeats.has(block.planItemId) && (block.date !== today || isAheadOfNow(block))) return block
             if (!done && block.status !== 'done') {
               // Ticked while it's on: it ends now, not at its planned end.
               const finished = finishAtNow(block)
@@ -1633,7 +1716,7 @@ export function useCalendar() {
         })(),
       }))
     },
-    [data.blocks, dropLaterParts, isAheadOfNow, plan, refuseWaiting, update],
+    [data.blocks, dropLaterParts, isAheadOfNow, plan, refuseWaiting, showToast, today, toggleBlockDone, update],
   )
 
   /** Titles above an item, top first. */
@@ -1800,6 +1883,12 @@ export function useCalendar() {
     },
     [remember, update],
   )
+  /** Choose an activity's emojis (empty for none), or go back to ones that fit its title (null). */
+  const setEmoji = useCallback(
+    (id: string, emoji: string | null) =>
+      update((current) => ({ ...current, plan: (current.plan ?? []).map((item) => (item.id === id ? { ...item, emoji: emoji ?? undefined } : item)) })),
+    [update],
+  )
   /** Do a goal's milestones, or a milestone's steps, in order (each waits for the one before) or in any order. */
   const setOrdered = useCallback(
     (id: string, ordered: boolean) =>
@@ -1826,7 +1915,7 @@ export function useCalendar() {
         const day = first.date === today ? 'today' : formatShortDate(first.date)
         update((current) => (current.blocks === data.blocks ? { ...current, ...next } : { ...current, ...(startRepeat(current.blocks, current.plan ?? [], id, rule) ?? {}) }), {
           mine: [first.id],
-          note: `“${item.title}” repeats from ${day}, in your first free time: ${shortClock(first.startMinutes)}.`,
+          note: `“${item.title}” repeats from ${day}, in your first free time: ${clockTimes(next.plan, id, first.startMinutes)}.`,
           key: 'repeat',
         })
         return
@@ -1836,6 +1925,29 @@ export function useCalendar() {
         mine: data.blocks.filter((block) => block.planItemId === id && block.date >= today).map((block) => block.id),
       })
       showToast(rule ? `“${item.title}” repeats ${describeRecurrence(rule, fromDate).replace(/^\w/, (letter) => letter.toLowerCase())}.` : `“${item.title}” no longer repeats.`)
+    },
+    [data.blocks, plan, remember, showToast, today, update],
+  )
+
+  /** Make an activity picked in Repeating tasks repeat, from that day and time. */
+  const repeatExisting = useCallback(
+    (id: string, rule: Recurrence, startDate: string, time?: number) => {
+      const item = plan.find((entry) => entry.id === id)
+      if (!item) return
+      const started = repeatFrom(data.blocks, plan, id, rule, startDate, time)
+      if (!started) {
+        showToast(`There’s no free time for “${item.title}”. Choose a time for it.`)
+        return
+      }
+      remember([repeatKey(item.title)])
+      const { first, ...next } = started
+      const every = describeRecurrence(rule, first.date).replace(/^\w/, (letter) => letter.toLowerCase())
+      const day = first.date === today ? 'today' : formatShortDate(first.date)
+      update((current) => ({ ...current, ...(current.blocks === data.blocks ? next : (repeatFrom(current.blocks, current.plan ?? [], id, rule, startDate, time) ?? {})) }), {
+        mine: [first.id],
+        note: `“${item.title}” repeats ${every}, from ${day} at ${clockTimes(next.plan, id, first.startMinutes)}.`,
+        key: 'repeat',
+      })
     },
     [data.blocks, plan, remember, showToast, today, update],
   )
@@ -2023,8 +2135,10 @@ export function useCalendar() {
     // “Running over” goes as soon as that activity is finished: its Undo would open it again.
     notices: notices.filter((notice) => !notice.about || data.blocks.some((block) => block.id === notice.about && isUnfinishedPlan(block))),
     dismissNotice,
+    tell,
     setAutomate,
     changePlanRepeats,
+    repeatExisting,
     setFixed,
     tellFixed,
     setOrdered,
@@ -2099,6 +2213,7 @@ export function useCalendar() {
     setPlanItemTime,
     setPlanRepeat,
     setGoalColor,
+    setEmoji,
     setColors,
     linkBlockToStep,
     linkBlockToNewStep,

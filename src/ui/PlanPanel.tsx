@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { titleEmojis } from '../domain/emoji'
+import { emojisFor } from '../domain/emoji'
 import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, totalMinutes, type PlanStatus } from '../domain/plan'
+import { historyByItem, minutesSpent } from '../domain/history'
 import { MAX_PLAN_LEVEL, type PlanItem } from '../domain/types'
 import { PRIORITY_HINT } from '../domain/priority'
 import { calendarReady, goalColor, hasUnscheduled, planPriority } from '../domain/universal'
@@ -262,6 +263,8 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
     return map
   }, [plan, calendar.data.blocks, calendar.today, calendar.currentMinutes])
 
+  const history = useMemo(() => historyByItem(calendar.data.blocks, plan), [calendar.data.blocks, plan])
+
   // Finished activities stay out of the way unless asked for, at every level. One that repeats is never
   // finished, so it and what it's part of stay. While searching, a match is shown wherever it is.
   const finished = useMemo(() => {
@@ -369,6 +372,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
     const isCollapsed = collapsed.has(item.id) && !opened.has(item.id)
     const isTarget = dropTarget?.id === item.id
     const isPicked = picked.has(item.id)
+    const spent = minutesSpent(history.get(item.id) ?? [])
     const goalOf = goalColor(plan, item.id)
     return (
       <li key={item.id} data-testid={`plan-item-${item.title}`} className={level === 1 ? 'pt-2 first:pt-0' : ''}>
@@ -443,6 +447,7 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
               startEditing={renaming === item.id}
               onDone={() => setRenaming(null)}
               value={item.title}
+              emoji={item.emoji}
               done={status === 'done'}
               onSave={(title) => calendar.editPlanItem(item.id, { title })}
               // First click picks the row; a click on a picked row's title renames it, as in Finder.
@@ -483,6 +488,11 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
                 onRepeat={children.length === 0 && (slot || calendarReady(plan, item)) ? (rule) => calendar.setPlanRepeat(item.id, rule, slot?.date) : undefined}
                 testId={`plan-time-${item.title}`}
               />
+              {spent ? (
+                <span className="tabular-nums" title="Time spent on it so far, from your calendar" data-testid={`plan-spent-${item.title}`}>
+                  {formatLength(spent)} spent
+                </span>
+              ) : null}
               {level === 1 && status !== 'done' ? <span title={PRIORITY_HINT}>P{planPriority(item)}</span> : null}
             </div>
           </div>
@@ -723,12 +733,13 @@ export function PlanPanel({ calendar }: { calendar: CalendarController }) {
   )
 }
 
+/** Under way shows no circle: its tick only appears while the row is pointed at or focused. */
 function StatusTick({ status, title, onClick }: { status: PlanStatus; title: string; onClick: () => void }) {
   const tone =
     status === 'done'
       ? 'border-status-done bg-status-done text-on-light'
       : status === 'in_progress'
-        ? 'border-status-doing bg-status-doing text-on-light'
+        ? 'pointer-events-none border-status-todo text-transparent opacity-0 hover:text-status-todo focus-visible:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100'
         : 'border-status-todo text-transparent hover:text-status-todo'
   const label = status === 'done' ? 'Done' : status === 'in_progress' ? 'In progress' : 'Not done yet'
   return (
@@ -740,13 +751,14 @@ function StatusTick({ status, title, onClick }: { status: PlanStatus; title: str
       title={label}
       data-status={status}
     >
-      {status === 'in_progress' ? '•' : '✓'}
+      ✓
     </button>
   )
 }
 
 function TitleField({
   value,
+  emoji,
   done,
   onSave,
   onPick,
@@ -754,6 +766,7 @@ function TitleField({
   onDone,
 }: {
   value: string
+  emoji?: string
   done: boolean
   startEditing?: boolean
   onDone?: () => void
@@ -800,7 +813,7 @@ function TitleField({
       title="Click to select · click again to rename"
     >
       <span className="mr-1" aria-hidden="true">
-        {titleEmojis(value)}
+        {emojisFor(value, emoji)}
       </span>
       {value}
     </button>

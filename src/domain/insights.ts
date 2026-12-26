@@ -1,4 +1,5 @@
 import { addDaysISO } from './time'
+import { wasDone } from './history'
 import { clampPriority, DEFAULT_PRIORITY } from './priority'
 import type { PlanItem, TimeBlock } from './types'
 
@@ -53,13 +54,7 @@ const PARTS_OF_DAY = [
 export function rangeInsights(blocks: TimeBlock[], end: string, days: number, today = end): RangeInsights {
   const start = addDaysISO(end, -(days - 1))
   const inRange = blocks.filter((block) => block.date >= start && block.date <= end)
-  const donePlanIds = new Set(
-    blocks.filter((block) => block.track === 'planned' && block.status === 'done').map((block) => block.id),
-  )
-  const isDone = (block: TimeBlock) =>
-    block.track === 'planned'
-      ? block.status === 'done'
-      : block.status !== 'skipped' && !(block.plannedBlockId && donePlanIds.has(block.plannedBlockId))
+  const isDone = wasDone(blocks)
 
   const byDate = new Map<string, DayInsight>()
   for (let offset = 0; offset < days; offset += 1) {

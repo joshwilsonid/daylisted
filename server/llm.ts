@@ -1,13 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { ASSISTANT_SCHEMA, BREAKDOWN_SCHEMA } from './assistantSchema.ts'
+import { ASSISTANT_SCHEMA, BREAKDOWN_SCHEMA, IMPROVE_SCHEMA } from './assistantSchema.ts'
 
 export type HostedProviderId = 'anthropic' | 'openai'
 
 /**
  * plain: free text. assistant: a JSON reply in ASSISTANT_SCHEMA for the calendar assistant.
- * breakdown: subtasks in BREAKDOWN_SCHEMA for the Plan tab.
+ * breakdown: subtasks in BREAKDOWN_SCHEMA for the Plan tab. improve: summaries in IMPROVE_SCHEMA for Insights.
  */
-export type CompletionMode = 'plain' | 'assistant' | 'breakdown'
+export type CompletionMode = 'plain' | 'assistant' | 'breakdown' | 'improve'
 
 export interface HostedModel {
   id: HostedProviderId
@@ -26,8 +26,8 @@ export interface ModelEnv {
 const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-6'
 const DEFAULT_OPENAI_MODEL = 'gpt-6.2-sol'
 const MAX_PROMPT_CHARS = 6000
-// The assistant prompt carries the week's events and the recent conversation.
-const MAX_ASSISTANT_PROMPT_CHARS = 40_000
+// The assistant prompt carries the week's events and the recent conversation; Insights, many journal answers.
+const MAX_LONG_PROMPT_CHARS = 40_000
 const MAX_OUTPUT_TOKENS = 2048
 // Claude always thinks before replying, and thinking counts against max_tokens.
 const ANTHROPIC_MAX_OUTPUT_TOKENS = 8000
@@ -92,7 +92,7 @@ export function normalizePrompt(value: unknown, mode: CompletionMode = 'plain'):
   if (typeof value !== 'string') throw new ModelRequestError(400, 'Prompt must be text.')
   const prompt = value.trim()
   if (!prompt) throw new ModelRequestError(400, 'Prompt is empty.')
-  const limit = mode === 'assistant' ? MAX_ASSISTANT_PROMPT_CHARS : MAX_PROMPT_CHARS
+  const limit = mode === 'assistant' || mode === 'improve' ? MAX_LONG_PROMPT_CHARS : MAX_PROMPT_CHARS
   if (prompt.length > limit) throw new ModelRequestError(400, 'Prompt is too long.')
   return prompt
 }
@@ -101,6 +101,7 @@ export function normalizeMode(value: unknown): CompletionMode {
   if (value === undefined || value === null || value === 'plain') return 'plain'
   if (value === 'assistant') return 'assistant'
   if (value === 'breakdown') return 'breakdown'
+  if (value === 'improve') return 'improve'
   throw new ModelRequestError(400, 'Unknown completion mode.')
 }
 
@@ -162,7 +163,9 @@ async function completeAnthropic(
           ? { effort: ASSISTANT_EFFORT, format: { type: 'json_schema', schema: ASSISTANT_SCHEMA } }
           : mode === 'breakdown'
             ? { effort: 'low', format: { type: 'json_schema', schema: BREAKDOWN_SCHEMA } }
-            : { effort: 'low' },
+            : mode === 'improve'
+              ? { effort: 'low', format: { type: 'json_schema', schema: IMPROVE_SCHEMA } }
+              : { effort: 'low' },
       messages: [{ role: 'user', content: prompt }],
     })
   } catch (error) {

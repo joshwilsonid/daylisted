@@ -1,5 +1,6 @@
 import { buildBreakdownPrompt, parseBreakdownReply } from './breakdown'
 import { buildAssistantPrompt, parseAssistantReply, type AssistantRequest, type AssistantResult } from './assistant'
+import { buildImprovePrompt, parseImproveReply } from './improve'
 import { LocalAiProvider } from './localProvider'
 import type {
   AiProvider,
@@ -12,6 +13,7 @@ import type {
   ParseResult,
   ParsedBlockDraft,
 } from './types'
+import type { ImproveActivity, Improvement } from '../domain/improve'
 import type { DaySummary, Track } from '../domain/types'
 import { normalizeDuration, clampStart, formatClock, parseISODate, todayISO } from '../domain/time'
 
@@ -65,6 +67,10 @@ export class LlmAiProvider implements AiProvider {
   async breakDown(request: BreakdownRequest): Promise<BreakdownStep[]> {
     const text = await this.llm.complete(buildBreakdownPrompt(request), 'breakdown')
     return parseBreakdownReply(text, request.level)
+  }
+
+  async improve(activities: ImproveActivity[]): Promise<Map<string, Improvement>> {
+    return parseImproveReply(await this.llm.complete(buildImprovePrompt(activities), 'improve'), activities)
   }
 
   async parseInput(text: string, context: ParseContext): Promise<ParseResult> {

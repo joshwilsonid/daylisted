@@ -9,7 +9,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 /**
- * Keys that work anywhere (not while typing): 1 2 3 switch Reflect / Do / Plan, T jumps to
+ * Keys that work anywhere (not while typing): 1 2 3 4 switch Reflect / Do / Plan / Insights, T jumps to
  * today, ← → change the day, N starts something new, / goes to the chat (search in Plan),
  * ? shows every shortcut.
  */
@@ -51,6 +51,9 @@ export function useShortcuts(
           break
         case '3':
           setMode('plan')
+          break
+        case '4':
+          setMode('insights')
           break
         case 't':
         case 'T':
@@ -109,7 +112,7 @@ export const SHORTCUTS: { group: string; keys: [string, string][] }[] = [
   {
     group: 'Anywhere',
     keys: [
-      ['1 · 2 · 3', 'Reflect · Do · Plan'],
+      ['1 · 2 · 3 · 4', 'Reflect · Do · Plan · Insights'],
       ['T', 'Now: today, at the current time'],
       ['← →', 'Previous / next day (week in the week view)'],
       ['W', 'Day / week view'],

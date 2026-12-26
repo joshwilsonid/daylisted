@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createBlock } from './blocks'
-import { suggestUnscheduled } from './suggest'
+import { suggestRepeats, suggestUnscheduled } from './suggest'
 import type { PlanItem } from './types'
 
 const item = (id: string, parentId: string | null, order: number, extra: Partial<PlanItem> = {}): PlanItem => ({
@@ -32,5 +32,23 @@ describe('suggestUnscheduled', () => {
   })
   it('leaves out steps waiting for an earlier one', () => {
     expect(titles('b', [], [], plan.map((entry) => (entry.id === 'Bids' ? { ...entry, ordered: true } : entry)))).toEqual(['Buy milk', 'Email Bob'])
+  })
+})
+
+describe('suggestRepeats', () => {
+  const at = (id: string, startMinutes: number) => ({ ...slot(id), startMinutes })
+  const names = (text: string, blocks = [] as ReturnType<typeof slot>[], items = plan) =>
+    suggestRepeats(items, blocks, text, '2026-12-24', 610).map((entry) => entry.title)
+
+  it('offers the one on now, then what is next, then unscheduled steps', () => {
+    expect(names('', [at('Hoover', 700), at('Budget', 600)])).toEqual(['Budget', 'Hoover', 'Email Bob', 'Absorb notes'])
+  })
+  it('matches what is typed, names before goals', () => {
+    expect(names('bud')).toEqual(['Budget'])
+    expect(names('clean')).toEqual(['Hoover'])
+  })
+  it('leaves out done and already repeating ones', () => {
+    const items = plan.map((entry) => (entry.id === 'Hoover' ? { ...entry, repeat: { rule: { every: 1, unit: 'day' as const, weekdays: [] }, startDate: '', filledThrough: '' } } : entry))
+    expect(names('', [slot('Budget', 'done')], items)).toEqual(['Email Bob', 'Absorb notes'])
   })
 })

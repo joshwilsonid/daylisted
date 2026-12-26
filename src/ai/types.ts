@@ -1,4 +1,5 @@
 import type { DaySummary, SnapMinutes, Track } from '../domain/types'
+import type { ImproveActivity, Improvement } from '../domain/improve'
 import type { AssistantRequest, AssistantResult } from './assistant'
 
 export interface ParseContext {
@@ -52,9 +53,11 @@ export interface AiProvider {
   assist?(request: AssistantRequest): Promise<AssistantResult>
   /** Break an activity into subtasks for the Plan tab. Only hosted models offer this. */
   breakDown?(request: BreakdownRequest): Promise<BreakdownStep[]>
+  /** Sum up how to improve each activity, by its key. Only hosted models offer this. */
+  improve?(activities: ImproveActivity[]): Promise<Map<string, Improvement>>
 }
 
-export type CompletionMode = 'plain' | 'assistant' | 'breakdown'
+export type CompletionMode = 'plain' | 'assistant' | 'breakdown' | 'improve'
 
 export interface LlmClient {
   complete(prompt: string, mode?: CompletionMode): Promise<string>

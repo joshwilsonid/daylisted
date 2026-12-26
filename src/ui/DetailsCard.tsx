@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { isUnnamed } from '../domain/suggest'
+import type { TimeBlock } from '../domain/types'
 import type { CalendarController } from '../state/useCalendar'
 import { PlanDetails } from './PlanDetails'
 
@@ -7,7 +8,7 @@ import { PlanDetails } from './PlanDetails'
  * The one card with everything about an activity, over the calendar: opened from the calendar (that
  * slot) or from the sidebar (the activity). Only one is ever open. The X, Enter (outside a field) or Escape closes it.
  */
-export function DetailsCard({ calendar, onRepeatInPlan }: { calendar: CalendarController; onRepeatInPlan: (id: string) => void }) {
+export function DetailsCard({ calendar, onRepeatInPlan, onOpenTime }: { calendar: CalendarController; onRepeatInPlan: (id: string) => void; onOpenTime: (block: TimeBlock) => void }) {
   const { detailsId, setDetailsId, selected, setSelectedId, plan } = calendar
   const block = selected ?? undefined
   const itemId = block ? (block.planItemId ?? null) : detailsId
@@ -81,6 +82,7 @@ export function DetailsCard({ calendar, onRepeatInPlan }: { calendar: CalendarCo
             setDetailsId(id)
           }}
           onClose={close}
+          onOpenTime={onOpenTime}
           onRepeatInPlan={(id) => {
             close()
             onRepeatInPlan(id)

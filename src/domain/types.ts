@@ -40,6 +40,8 @@ export interface TimeBlock {
   /** The Plan item this activity carries out, if it came from the Plan tab. */
   planItemId?: string
   notes?: string
+  /** The answer to “How can the experience be improved?” for this time; summed up in Insights. */
+  improve?: string
   source: BlockSource
   createdAt: string
   updatedAt: string
@@ -183,6 +185,8 @@ export interface PlanItem {
   repeat?: PlanRepeat
   /** Its colour (hex). Anything without one takes its milestone's, then its goal's. */
   color?: string
+  /** The emojis chosen for it, up to two; empty for none. Missing: picked from its title. */
+  emoji?: string
   /** Its milestones or steps are done in order: each waits for the ones before it. */
   ordered?: boolean
 }

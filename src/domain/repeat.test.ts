@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createBlock } from './blocks'
 import { missedBlocks, upcomingBlocks } from './insights'
 import { planStatus } from './plan'
-import { changeRepeatDays, changeRepeats, fillRepeats, REPEAT_DAYS_AHEAD, setRepeat, startRepeat } from './repeat'
+import { changeRepeatDays, changeRepeats, fillRepeats, isSameSession, REPEAT_DAYS_AHEAD, repeatFrom, repeatProgress, setRepeat, spreadTimes, startRepeat } from './repeat'
 import { liveSlots } from './scheduling'
 import type { PlanItem, TimeBlock } from './types'
 
@@ -98,5 +98,89 @@ describe('handling repeats from Plan', () => {
     const { blocks, plan } = repeating({ every: 1, unit: 'day', weekdays: [] })
     const changed = changeRepeatDays(blocks, plan, 's', { every: 1, unit: 'week', weekdays: [1] }, '2026-12-24', now)
     expect(days(fillRepeats(changed.blocks, changed.plan, TODAY).blocks)).toEqual([TODAY, '2026-12-28', '2027-01-04'])
+  })
+})
+
+describe('repeatFrom', () => {
+  const daily = { every: 1, unit: 'day' as const, weekdays: [] }
+  const clock = (hour: number, minute = 0) => new Date(2026, 11, 23, hour, minute)
+  const own = (blocks: TimeBlock[]) => blocks.filter((block) => block.planItemId === 's').map((block) => [block.date, block.startMinutes])
+
+  it('keeps the slot it has when nothing was changed, even while it is on', () => {
+    const made = repeatFrom([first], [step], 's', daily, TODAY, 480, clock(8, 5))!
+    expect(made.blocks).toEqual([first])
+    expect(made.plan[0].repeat?.startDate).toBe(TODAY)
+  })
+  it('moves its slot to a chosen day and time', () => {
+    expect(own(repeatFrom([first], [step], 's', daily, '2026-12-25', 600, clock(7))!.blocks)).toEqual([['2026-12-25', 600]])
+  })
+  it('leaves one under way alone and starts the repeats at the new time', () => {
+    expect(own(repeatFrom([first], [step], 's', daily, TODAY, 420, clock(8, 5))!.blocks)).toEqual([[TODAY, 480], ['2026-12-24', 420]])
+  })
+  it('gives it a time when it has none', () => {
+    expect(own(repeatFrom([], [step], 's', daily, '2026-12-26', undefined, clock(8))!.blocks)).toEqual([['2026-12-26', 540]])
+    expect(own(repeatFrom([], [step], 's', daily, TODAY, 420, clock(8))!.blocks)).toEqual([['2026-12-24', 420]])
+  })
+})
+
+describe('several times a day', () => {
+  const rule = { every: 1, unit: 'week' as const, weekdays: [1, 3, 5], perDay: 3 }
+  const early = new Date(2026, 11, 23, 7, 0)
+  const set = (from = first, now = early, to: Parameters<typeof setRepeat>[3] = rule) => {
+    const made = setRepeat([from], [step], 's', to, TODAY, now)
+    return fillRepeats(made.blocks, made.plan, TODAY, now)
+  }
+  const on = (blocks: TimeBlock[], date: string) => blocks.filter((block) => block.date === date).map((block) => block.startMinutes / 60).sort((a, b) => a - b)
+
+  it('spreads them over the day, around the time it has', () => {
+    expect(spreadTimes(480, 3)).toEqual([480, 840, 1200])
+    expect(spreadTimes(19 * 60, 2)).toEqual([540, 1140])
+    expect(spreadTimes(930, 3)).toEqual([540, 930, 1200])
+  })
+  it('fills each on the chosen days, today included', () => {
+    const { blocks } = set()
+    expect(on(blocks, TODAY)).toEqual([8, 14, 20])
+    expect(on(blocks, '2026-12-24')).toEqual([])
+    expect(on(blocks, '2026-12-25')).toEqual([8, 14, 20])
+    // Settling again adds nothing.
+    const again = fillRepeats(blocks, set().plan, TODAY, early)
+    expect(again.changed).toBe(false)
+  })
+  it('leaves out today’s times that have gone by', () => {
+    expect(on(set({ ...first, startMinutes: 900 }, new Date(2026, 11, 23, 14, 0)).blocks, TODAY)).toEqual([15, 20])
+  })
+  it('changes one of the times, and goes back to once a day', () => {
+    const { blocks, plan } = set()
+    const moved = setRepeat(blocks, plan, 's', { ...rule, times: [600, 840, 1200] }, TODAY, early)
+    const after = fillRepeats(moved.blocks, moved.plan, TODAY, early)
+    expect(on(after.blocks, TODAY)).toEqual([10, 14, 20])
+    expect(on(after.blocks, '2026-12-25')).toEqual([10, 14, 20])
+    const once = setRepeat(after.blocks, after.plan, 's', { ...rule, perDay: 1 }, TODAY, early)
+    const single = fillRepeats(once.blocks, once.plan, TODAY, early)
+    expect(on(single.blocks, TODAY)).toEqual([10])
+    expect(on(single.blocks, '2026-12-25')).toEqual([10])
+  })
+  it('counts each day and week by itself', () => {
+    const { blocks, plan } = set()
+    const ticked = blocks.map((block) => (block.date === TODAY && block.startMinutes === 480 ? { ...block, status: 'done' as const } : block))
+    expect(repeatProgress(ticked, plan[0], TODAY)).toEqual({ day: { done: 1, of: 3 }, week: { done: 1, of: 6 } })
+    expect(planStatus(plan, ticked, 's', TODAY)).toBe('in_progress')
+  })
+  it('doesn’t count times that had gone by when it was set up', () => {
+    const { blocks, plan } = set({ ...first, startMinutes: 900 }, new Date(2026, 11, 23, 14, 0))
+    expect(repeatProgress(blocks, plan[0], TODAY)).toEqual({ day: { done: 0, of: 2 }, week: { done: 0, of: 5 } })
+  })
+  it('ticking one never settles another day’s or time’s', () => {
+    const { blocks, plan } = set()
+    for (const done of blocks) expect(blocks.filter((other) => other.id !== done.id && isSameSession(plan, done, other))).toEqual([])
+    // A piece it was split into does belong to it.
+    expect(isSameSession(plan, blocks[0], { ...blocks[0], id: 'piece', repeated: undefined })).toBe(true)
+  })
+  it('changes the length of all that follow', () => {
+    const { blocks, plan } = set()
+    const longer = changeRepeats(blocks, plan, 's', { durationMinutes: 45 }, early)
+    const after = fillRepeats(longer.blocks, longer.plan, TODAY, early).blocks
+    expect(after).toHaveLength(blocks.length)
+    expect(after.every((block) => block.durationMinutes === 45)).toBe(true)
   })
 })

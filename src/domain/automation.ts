@@ -9,6 +9,7 @@ import { isUnnamed } from './suggest'
 import { addDaysISO, formatShortDate, nowMinutes, parseISODate, shortClock, todayISO } from './time'
 import { MAX_PLAN_LEVEL, type AppData, type TimeBlock } from './types'
 import { planPriority, rootOf } from './universal'
+import { isUnknownGoal, unknownMilestone } from './unknown'
 
 /** Something done for you: the new data, what to say, and a key so it's never done twice. */
 export interface Automation {
@@ -27,7 +28,7 @@ export const repeatKey = (title: string) => `repeat:${norm(title)}`
 export function colourGoals(data: AppData, done: ReadonlySet<string>): Automation | null {
   const plan = data.plan ?? []
   const roots = childrenOf(plan, null)
-  const bare = roots.filter((goal) => !goal.color && childrenOf(plan, goal.id).length > 0 && !done.has(colourKey(goal.id)))
+  const bare = roots.filter((goal) => !goal.color && !isUnknownGoal(goal) && childrenOf(plan, goal.id).length > 0 && !done.has(colourKey(goal.id)))
   if (bare.length === 0) return null
   const used = roots.flatMap((goal) => (goal.color ? [goal.color] : []))
   const given = new Map<string, string>()
@@ -44,19 +45,20 @@ export function colourGoals(data: AppData, done: ReadonlySet<string>): Automatio
 }
 
 /**
- * An activity added on the calendar with the same name as a step in the Plan goes where that one is:
+ * An activity added on the calendar (or from the AI prompt, so its goal is Unknown) with the same name as a step in the Plan goes where that one is:
  * as time spent on it, or as a new step beside it when that one is already finished.
  */
 export function fileByTitle(data: AppData, done: ReadonlySet<string>): Automation | null {
   const plan = data.plan ?? []
   const lastUsed = (id: string) =>
     data.blocks.reduce((latest, block) => (block.planItemId === id && block.date > latest ? block.date : latest), '')
-  for (const item of childrenOf(plan, null)) {
+  const unknown = unknownMilestone(plan)
+  for (const item of [...childrenOf(plan, null), ...(unknown ? childrenOf(plan, unknown.id) : [])]) {
     const key = `file:${item.id}`
     if (item.origin !== 'calendar' || item.repeat || done.has(key) || isUnnamed(item.title)) continue
     if (childrenOf(plan, item.id).length > 0) continue
     const [match] = plan
-      .filter((step) => step.id !== item.id && step.parentId && !step.repeat && norm(step.title) === norm(item.title) && levelOf(plan, step.id) === MAX_PLAN_LEVEL)
+      .filter((step) => step.id !== item.id && step.parentId && step.parentId !== unknown?.id && !step.repeat && norm(step.title) === norm(item.title) && levelOf(plan, step.id) === MAX_PLAN_LEVEL)
       .sort((a, b) => lastUsed(b.id).localeCompare(lastUsed(a.id)))
     if (!match) continue
     const own = data.blocks.filter((block) => block.planItemId === item.id)
@@ -243,10 +245,19 @@ export function revertChange(current: AppData, before: AppData, after: AppData):
     const present = new Set(kept.map((entry) => entry.id))
     return [...kept, ...was.filter((entry) => !made.has(entry.id) && !present.has(entry.id))]
   }
+  // A goal or milestone made then but used since (Unknown, say) stays for what's in it now.
+  let plan = back(current.plan ?? [], before.plan ?? [], after.plan ?? [])
+  for (;;) {
+    const ids = new Set(plan.map((item) => item.id))
+    const needed = new Set(plan.flatMap((item) => (item.parentId && !ids.has(item.parentId) ? [item.parentId] : [])))
+    const parents = (current.plan ?? []).filter((item) => needed.has(item.id))
+    if (parents.length === 0) break
+    plan = [...plan, ...parents]
+  }
   return {
     ...current,
     blocks: back(current.blocks, before.blocks, after.blocks),
-    plan: back(current.plan ?? [], before.plan ?? [], after.plan ?? []),
+    plan,
     reflections: before.reflections === after.reflections ? current.reflections : before.reflections,
   }
 }

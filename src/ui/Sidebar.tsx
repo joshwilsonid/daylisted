@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
-import { titleEmojis } from '../domain/emoji'
+import { emojisFor } from '../domain/emoji'
 import { addDaysISO, parseISODate, shortClock, todayISO } from '../domain/time'
 import { leavesOf, levelOf, totalMinutes } from '../domain/plan'
 import { DEFAULT_PRIORITY, PRIORITIES, PRIORITY_HINT } from '../domain/priority'
@@ -135,7 +135,7 @@ function NowAndNext({ calendar, onPickDate }: { calendar: CalendarController; on
         >
           {current ? null : <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: goal ?? DEFAULT_DOT }} />}
           <span className="min-w-0 flex-1 truncate font-medium">
-            {titleEmojis(block.title)} {block.title}
+            {emojisFor(block.title, emojiOf(calendar, block))} {block.title}
           </span>
           <span className={`shrink-0 text-xs tabular-nums ${current ? 'opacity-80' : 'text-muted'}`}>
             {current ? (block.overrunMinutes && end - minute <= MIN_DURATION ? 'Running over' : `${end - minute} min left`) : shortClock(block.startMinutes)}
@@ -265,34 +265,29 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                 next. Anything you miss lands here too.
               </Hint>
             ) : (
-              <>
-                <ul className="mt-2 space-y-1.5" data-testid="unscheduled-list">
-                  {calendar.missed.map((block) => (
-                    <ListRow
-                      key={block.id}
-                      item={{
-                        id: block.id,
-                        title: block.title,
-                        durationMinutes: block.durationMinutes,
-                        createdAt: block.createdAt,
-                      }}
-                      stripe="border-status-todo"
-                      onDone={() => calendar.setStatus(block.id, 'done')}
-                      onRemove={() => calendar.setStatus(block.id, 'skipped')}
-                      onOpen={block.planItemId ? () => calendar.openDetails(block.planItemId!) : undefined}
-                      removeLabel={`Cancel ${block.title}`}
-                      testId={`missed-${block.title}`}
-                    />
-                  ))}
-                  {calendar.unscheduled.map((item) => (
-                    <PlanListRow key={item.id} calendar={calendar} item={item} level={1} rootPriority={planPriority(item)} />
-                  ))}
-                </ul>
-                <Hint>
-                  The Plan’s activities with no time yet, by priority: 10 is do first, 1 is whenever. Drag a row onto the calendar to give
-                  it a time, onto another row to share its priority, or drag an activity off the calendar back here.
-                </Hint>
-              </>
+              <ul className="mt-2 space-y-1.5" data-testid="unscheduled-list">
+                {calendar.missed.map((block) => (
+                  <ListRow
+                    key={block.id}
+                    item={{
+                      id: block.id,
+                      title: block.title,
+                      durationMinutes: block.durationMinutes,
+                      createdAt: block.createdAt,
+                    }}
+                    emoji={emojiOf(calendar, block)}
+                    stripe="border-status-todo"
+                    onDone={() => calendar.setStatus(block.id, 'done')}
+                    onRemove={() => calendar.setStatus(block.id, 'skipped')}
+                    onOpen={block.planItemId ? () => calendar.openDetails(block.planItemId!) : undefined}
+                    removeLabel={`Cancel ${block.title}`}
+                    testId={`missed-${block.title}`}
+                  />
+                ))}
+                {calendar.unscheduled.map((item) => (
+                  <PlanListRow key={item.id} calendar={calendar} item={item} level={1} rootPriority={planPriority(item)} />
+                ))}
+              </ul>
             )}
           </>
         ) : null}
@@ -336,7 +331,7 @@ function TaskLists({ calendar, onPickDate }: { calendar: CalendarController; onP
                           calendar.setSelectedId(block.id)
                         }}
                       >
-                        <EditableTitle title={block.title} onSave={(title) => calendar.patchBlock(block.id, { title })} />
+                        <EditableTitle title={block.title} emoji={emojiOf(calendar, block)} onSave={(title) => calendar.patchBlock(block.id, { title })} />
                         <div className="flex items-center gap-1.5 truncate text-[11px] text-muted">
                           {now ? <span className="rounded-full bg-status-doing px-1.5 font-semibold text-on-light">Now</span> : null}
                           <span title="Priority of the goal it belongs to">P{priority}</span>
@@ -375,6 +370,7 @@ function Hint({ children }: { children: ReactNode }) {
 
 interface ListRowProps {
   item: Activity
+  emoji?: string
   /** Left edge colour; green for a missed activity. */
   stripe?: string
   onRemove: () => void
@@ -395,7 +391,7 @@ function onRowClick(open: () => void) {
 }
 
 /** One draggable row in Unscheduled: just the title and length; click for its details, drag it onto the calendar for a time. */
-function ListRow({ item, stripe = 'border-line-strong', onRemove, removeLabel, testId, onDone, onOpen }: ListRowProps) {
+function ListRow({ item, emoji, stripe = 'border-line-strong', onRemove, removeLabel, testId, onDone, onOpen }: ListRowProps) {
   return (
     <li
       draggable
@@ -429,7 +425,7 @@ function ListRow({ item, stripe = 'border-line-strong', onRemove, removeLabel, t
       ) : null}
       <div className="min-w-0 flex-1 truncate text-sm">
         <span className="mr-1" aria-hidden="true">
-          {titleEmojis(item.title)}
+          {emojisFor(item.title, emoji)}
         </span>
         {item.title}
       </div>
@@ -745,7 +741,7 @@ function PlanListRow({
         )}
         <div className="min-w-0 flex-1 truncate text-sm">
           <span className="mr-1" aria-hidden="true">
-            {titleEmojis(item.title)}
+            {emojisFor(item.title, item.emoji)}
           </span>
           {item.title}
         </div>
@@ -771,6 +767,9 @@ function PlanListRow({
   )
 }
 
+/** The emojis chosen for something on the calendar, if any were. */
+const emojiOf = (calendar: CalendarController, block: TimeBlock) => calendar.plan.find((item) => item.id === block.planItemId)?.emoji
+
 const repeatOf = (calendar: CalendarController, block: TimeBlock) =>
   (block.planItemId ? calendar.plan.find((item) => item.id === block.planItemId)?.repeat?.rule : undefined) ?? null
 
@@ -794,7 +793,7 @@ function BlockTime({ calendar, block, now = false }: { calendar: CalendarControl
 }
 
 /** A title you can click to rename: Enter or clicking away saves, Escape cancels. */
-function EditableTitle({ title, onSave, editable = true }: { title: string; onSave: (title: string) => void; editable?: boolean }) {
+function EditableTitle({ title, emoji, onSave, editable = true }: { title: string; emoji?: string; onSave: (title: string) => void; editable?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null)
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation()
   const save = () => {
@@ -828,7 +827,7 @@ function EditableTitle({ title, onSave, editable = true }: { title: string; onSa
     return (
       <div className="truncate text-sm">
         <span className="mr-1" aria-hidden="true">
-          {titleEmojis(title)}
+          {emojisFor(title, emoji)}
         </span>
         {title}
       </div>
@@ -837,7 +836,7 @@ function EditableTitle({ title, onSave, editable = true }: { title: string; onSa
   return (
     <div className="truncate text-sm">
       <span className="mr-1" aria-hidden="true">
-        {titleEmojis(title)}
+        {emojisFor(title, emoji)}
       </span>
       <span
         role="button"

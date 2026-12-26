@@ -46,7 +46,7 @@ export function logPast(before: AppData, asked: AppData, by: Edited, skip: Reado
     return (
       mine.has(block.id) &&
       was.status === block.status &&
-      (['date', 'startMinutes', 'durationMinutes', 'title', 'notes', 'planItemId'] as const).some((key) => was[key] !== block[key])
+      (['date', 'startMinutes', 'durationMinutes', 'title', 'notes', 'improve', 'planItemId'] as const).some((key) => was[key] !== block[key])
     )
   }
   const logged: TimeBlock[] = []

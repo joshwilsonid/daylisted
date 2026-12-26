@@ -1,5 +1,5 @@
 import type { CSSProperties, PointerEvent } from 'react'
-import { titleEmojis } from '../domain/emoji'
+import { emojisFor } from '../domain/emoji'
 import type { TaskOnDate } from '../domain/tasks'
 import { formatLength, shortClock, shortRange } from '../domain/time'
 import type { TimeBlock } from '../domain/types'
@@ -13,6 +13,8 @@ interface BlockCardProps {
   parents?: string
   /** Its goal's colour: the fill (neutral grey without one). */
   goal?: string
+  /** Emojis chosen for it; missing when they come from its title. */
+  emoji?: string
   /** The step it's waiting for, in an ordered list. */
   waitsFor?: string
   /** It has ended (an earlier day, or earlier today): not done by now means missed. */
@@ -40,6 +42,7 @@ export function BlockCard({
   block,
   parents = '',
   goal,
+  emoji,
   waitsFor,
   past = false,
   top,
@@ -172,7 +175,7 @@ export function BlockCard({
         ) : null}
         <div className={`min-w-0 truncate text-[13px] leading-5 font-medium ${skipped ? 'line-through' : ''}`}>
           {fixed ? <PinIcon className="mr-1 inline-block h-3.5 w-3.5 align-[-2px]" /> : null}
-          <Emojis title={block.title} />
+          <Emojis title={block.title} chosen={emoji} />
           {block.title}
           {oneLine ? (
             <span className={`font-normal ${skipped ? '' : 'opacity-90'}`}>
@@ -243,7 +246,7 @@ interface TaskChipProps {
 
 /** A task on the calendar: the default colour with a round checkbox; ticked and grey once done. */
 export function TaskChip({ entry, style, className = '', onToggle, onOpen }: TaskChipProps) {
-  const { task, done, actionable } = entry
+  const { task, done, actionable, progress } = entry
   return (
     <div
       className={`flex items-center gap-1.5 overflow-hidden rounded-md border border-surface px-2 text-[13px] leading-5 ${className}`}
@@ -265,15 +268,16 @@ export function TaskChip({ entry, style, className = '', onToggle, onOpen }: Tas
       <span className="truncate font-medium">
         <Emojis title={task.title} />
         {task.title}
+        {progress ? <span className="font-normal tabular-nums opacity-90"> {progress.done}/{progress.of}</span> : null}
         {task.time != null ? <span className="font-normal opacity-90">, {shortClock(task.time)}</span> : null}
       </span>
     </div>
   )
 }
 
-/** Two emojis that fit the title, before it. Not struck through with a cancelled title. */
-function Emojis({ title }: { title: string }) {
-  const emojis = titleEmojis(title)
+/** Its emojis (chosen, or ones that fit the title), before it. Not struck through with a cancelled title. */
+function Emojis({ title, chosen }: { title: string; chosen?: string }) {
+  const emojis = emojisFor(title, chosen)
   if (!emojis) return null
   return (
     <span className="mr-1 inline-block no-underline" aria-hidden="true" data-testid="title-emojis">

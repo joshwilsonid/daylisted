@@ -95,7 +95,7 @@ export function copyBlock(block: TimeBlock, plan: PlanItem[], at: { date: string
     updatedAt: now,
   }
   // A one-off made on the calendar gets its own copy in the Plan; a Plan step gets another session.
-  if (!item || item.origin === 'calendar') delete copy.planItemId
+  if (!item || (item.origin === 'calendar' && !item.parentId)) delete copy.planItemId
   return copy
 }
 

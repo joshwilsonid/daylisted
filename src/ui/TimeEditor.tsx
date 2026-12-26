@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { RepeatCount, RepeatTimes } from './RepeatCount'
 import { createPortal } from 'react-dom'
 import { MONDAY_FIRST, WEEKDAY_LABELS, type Recurrence } from '../domain/tasks'
 import { addDaysISO, formatShortDate, minutesToTimeInput, parseISODate, shortClock, timeInputToMinutes, formatLength } from '../domain/time'
@@ -198,7 +199,7 @@ export function TimeEditor({ today, now = false, testId, ...fields }: TimeEditor
     if (!open && chip.current) {
       const box = chip.current.getBoundingClientRect()
       // Tall enough for the repeat choices when they show.
-      const height = onRepeat ? 380 : 230
+      const height = onRepeat ? 500 : 230
       setAt({ left: Math.min(box.left, window.innerWidth - 272), top: Math.max(8, Math.min(box.bottom + 6, window.innerHeight - height)) })
     }
     setOpen(!open)
@@ -281,7 +282,7 @@ const KINDS: { kind: RepeatKind; label: string }[] = [
   { kind: 'monthly', label: 'Monthly' },
 ]
 
-/** Repeat: never, daily, weekdays, weekly on chosen days, or monthly on this date. */
+/** Repeat: never, daily, weekdays, weekly on chosen days, or monthly on this date; how many times a day and days a week. */
 export function RepeatChoice({
   date,
   repeat,
@@ -297,11 +298,13 @@ export function RepeatChoice({
   const weekday = parseISODate(date).getDay()
   const pick = (next: RepeatKind) => {
     if (next === kind) return
+    // Other days, the same number of times on each.
+    const often = repeat?.perDay ? { perDay: repeat.perDay, times: repeat.times } : {}
     if (next === 'never') onRepeat(null)
-    if (next === 'daily') onRepeat({ every: 1, unit: 'day', weekdays: [] })
-    if (next === 'weekdays') onRepeat({ every: 1, unit: 'week', weekdays: [1, 2, 3, 4, 5] })
-    if (next === 'weekly') onRepeat({ every: 1, unit: 'week', weekdays: [weekday] })
-    if (next === 'monthly') onRepeat({ every: 1, unit: 'month', weekdays: [] })
+    if (next === 'daily') onRepeat({ ...often, every: 1, unit: 'day', weekdays: [] })
+    if (next === 'weekdays') onRepeat({ ...often, every: 1, unit: 'week', weekdays: [1, 2, 3, 4, 5] })
+    if (next === 'weekly') onRepeat({ ...often, every: 1, unit: 'week', weekdays: [weekday] })
+    if (next === 'monthly') onRepeat({ ...often, every: 1, unit: 'month', weekdays: [] })
   }
   return (
     <div className="mt-3" data-testid="time-editor-repeat">
@@ -346,6 +349,8 @@ export function RepeatChoice({
           })}
         </div>
       ) : null}
+      {repeat ? <RepeatCount rule={repeat} date={date} onChange={onRepeat} /> : null}
+      {repeat?.times ? <RepeatTimes times={repeat.times} onChange={(times) => onRepeat({ ...repeat, times })} /> : null}
     </div>
   )
 }

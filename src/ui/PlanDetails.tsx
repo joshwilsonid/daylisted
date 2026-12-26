@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { titleEmojis } from '../domain/emoji'
+import { emojisFor } from '../domain/emoji'
 import { canMove, childrenOf, leavesOf, levelOf, planStatus, scheduledFor, subtreeIds, totalMinutes, waitingOn } from '../domain/plan'
 import { PRIORITIES, PRIORITY_HINT } from '../domain/priority'
 import { isUnnamed, suggestUnscheduled, type Suggestion } from '../domain/suggest'
@@ -12,6 +12,10 @@ import { calendarReady, goalColor, planPriority, rootOf } from '../domain/univer
 import { ColourPicker } from './ColourPicker'
 import type { CalendarController } from '../state/useCalendar'
 import { TimeFields } from './TimeEditor'
+import { IMPROVE_QUESTION } from '../domain/improve'
+import { historyByItem } from '../domain/history'
+import { History } from './History'
+import { EmojiButton } from './EmojiPicker'
 import { PinIcon } from './PinIcon'
 import { tierName } from './tierStyle'
 
@@ -27,6 +31,7 @@ export function PlanDetails({
   onPick,
   onClose,
   onRepeatInPlan,
+  onOpenTime,
 }: {
   calendar: CalendarController
   itemId: string | null
@@ -38,6 +43,8 @@ export function PlanDetails({
   onClose?: () => void
   /** In Do, which is about today, repeating is only shown: this opens it in Plan. */
   onRepeatInPlan?: (id: string) => void
+  /** Open one of its past times on the calendar. */
+  onOpenTime: (block: TimeBlock) => void
 }) {
   const { plan, today } = calendar
   const item = itemId ? plan.find((entry) => entry.id === itemId) : undefined
@@ -85,10 +92,19 @@ export function PlanDetails({
   // Fixed or provisional is about its time, so only something with a time still to come has it.
   const timed = block ?? (children.length === 0 ? slot : null)
   const waitsFor = item && open ? waitingOn(plan, blocks, item.id) : null
+  // Past times: on a slot's own card, the others.
+  const past = item ? (historyByItem(blocks, plan).get(item.id) ?? []).filter((entry) => entry.id !== block?.id) : []
+  const history = past.length ? (
+    <Section label={block ? 'Previous times' : 'History'}>
+      <History times={past} titled={children.length > 0} today={today} onOpen={onOpenTime} />
+    </Section>
+  ) : null
   const titleField = (
     <TitleField
       key={title}
       title={title}
+      emoji={item?.emoji}
+      onEmoji={item ? (emoji) => calendar.setEmoji(item.id, emoji) : undefined}
       suggest={block ? (text) => suggestUnscheduled(plan, blocks, calendar.missed.filter((entry) => entry.id !== block.id), text, item?.id) : undefined}
       onPick={block ? (id) => calendar.fillFromUnscheduled(block.id, id) : undefined}
       onSave={(next) => (item ? calendar.editPlanItem(item.id, { title: next }, block?.id) : calendar.patchBlock(block!.id, { title: next }))}
@@ -158,6 +174,9 @@ export function PlanDetails({
             </span>
           ) : null}
         </div>
+
+        {/* In the Plan, what it has taken so far comes first; on a slot's card, after its own notes. */}
+        {block ? null : history}
 
         {item ? (
           <Section label="Part of">
@@ -311,7 +330,7 @@ export function PlanDetails({
                       <span className={`min-w-0 flex-1 truncate ${childDone ? 'text-muted line-through' : ''}`}>
                         {item!.ordered && children.length > 1 ? <span className="mr-1.5 text-muted tabular-nums">{index + 1}.</span> : null}
                         <span aria-hidden className="mr-1">
-                          {titleEmojis(child.title)}
+                          {emojisFor(child.title, child.emoji)}
                         </span>
                         {child.title}
                       </span>
@@ -327,15 +346,27 @@ export function PlanDetails({
         {block ? (
           <Section label="Notes">
             <textarea
-              className="h-20 w-full resize-none rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+              className="h-20 w-full resize-none rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none! focus:border-accent"
               value={block.notes ?? ''}
               onChange={(event) => calendar.patchBlock(block.id, { notes: event.target.value })}
-              placeholder="Anything to remember"
+              placeholder="What metrics did you measure? Distance, pages, reps…"
               aria-label="Notes"
               data-testid="plan-details-notes"
             />
+            <label className="mt-3 block text-sm">
+              {IMPROVE_QUESTION}
+              <textarea
+                className="mt-1.5 h-20 w-full resize-none rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink outline-none! focus:border-accent"
+                value={block.improve ?? ''}
+                onChange={(event) => calendar.patchBlock(block.id, { improve: event.target.value })}
+                placeholder="How would you guide yourself if you were to do it again?"
+                data-testid="plan-details-improve"
+              />
+            </label>
           </Section>
         ) : null}
+
+        {block ? history : null}
 
         <div className="mt-6 flex flex-wrap gap-2">
           <button
@@ -411,11 +442,16 @@ function lengthLabel(minutes: number): string {
  */
 function TitleField({
   title,
+  emoji,
+  onEmoji,
   onSave,
   suggest,
   onPick,
 }: {
   title: string
+  /** Chosen for it; missing when they come from its title. */
+  emoji?: string
+  onEmoji?: (emoji: string | null) => void
   onSave: (title: string) => void
   suggest?: (text: string) => Suggestion[]
   onPick?: (id: string) => void
@@ -444,9 +480,7 @@ function TitleField({
   }
   return (
     <div className="relative flex min-w-0 flex-1 items-start gap-2">
-      <span aria-hidden className="py-1 text-xl">
-        {titleEmojis(draft)}
-      </span>
+      <EmojiButton title={draft} chosen={emoji} onChange={onEmoji} />
       {/* Grows onto more lines, so a long title is never cut off. */}
       <textarea
         rows={1}

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   completeTask,
+  dayProgress,
+  spreadWeekdays,
+  weekProgress,
   createTask,
   describeRecurrence,
   nextOccurrenceAfter,
@@ -89,5 +92,35 @@ describe('tasksForDate', () => {
       ['Bins', false],
       ['Stretch', false],
     ])
+  })
+})
+
+describe('several times a day and days a week', () => {
+  const rule: Recurrence = { every: 1, unit: 'week', weekdays: spreadWeekdays(3, 2), perDay: 2 }
+  // 2026-12-21 is a Monday.
+  const task = createTask({ title: 'Stretch', recurrence: rule, startDate: '2026-12-21' })
+
+  it('stays due until it has been done enough times that day', () => {
+    const once = completeTask(task, '2026-12-21')
+    expect([once.nextDue, dayProgress(once, '2026-12-21').done]).toEqual(['2026-12-21', 1])
+    expect(tasksForDate([once], '2026-12-21', '2026-12-21')[0]).toMatchObject({ done: false, actionable: true, progress: { done: 1, of: 2 } })
+    const twice = completeTask(once, '2026-12-21')
+    expect(twice.nextDue).toBe('2026-12-23')
+    expect(tasksForDate([twice], '2026-12-21', '2026-12-21')[0]).toMatchObject({ done: true, actionable: true })
+    expect(weekProgress(twice, '2026-12-22')).toEqual({ done: 2, of: 6 })
+    expect(dayProgress(undoLastCompletion(twice), '2026-12-21').done).toBe(1)
+  })
+  it('starts each day fresh', () => {
+    const daily3 = createTask({ title: 'Water', recurrence: { ...daily, perDay: 3 }, startDate: '2026-12-21' })
+    const partly = completeTask(daily3, '2026-12-21')
+    expect(dayProgress(partly, '2026-12-22')).toEqual({ due: '2026-12-22', done: 0, of: 3 })
+    expect(completeTask(partly, '2026-12-22').nextDue).toBe('2026-12-22')
+  })
+  it('is described in plain words', () => {
+    expect(describeRecurrence({ ...daily, perDay: 3 }, '2026-12-21')).toBe('3× a day')
+    expect(describeRecurrence(rule, '2026-12-21')).toBe('2× a day, weekly on Mon, Wed, Fri')
+  })
+  it('finishes the day when the count is lowered to what is done', () => {
+    expect(patchTask(completeTask(task, '2026-12-21'), { recurrence: { ...rule, perDay: 1 } }, '2026-12-21').nextDue).toBe('2026-12-23')
   })
 })

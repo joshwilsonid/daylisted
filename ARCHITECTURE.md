@@ -32,6 +32,10 @@ Keep new features inside these boundaries. UI should call `useCalendar` or the A
 
 The Reflect tab's dashboard (`src/ui/InsightsDashboard.tsx`) reads `rangeInsights` (`src/domain/insights.ts`): completion, time done, time still planned, cancellations, streak, done time per day, top activities and part of day, for the viewed day or the 7 or 30 days ending on it.
 
+Each `TimeBlock` can hold `improve`, the answer to “How can the experience be improved?” in its notes. The Insights tab groups the answers by activity (`src/domain/improve.ts`). With a hosted model, `AiProvider.improve` (`src/ai/improve.ts`) writes the summaries while the tab is open, and again only when an activity's answers change; they are kept in `daylisted.improvements`, outside the undo history. Without one, or if the call fails, `localImprovement` works them out from the words used.
+
+Time spent comes from what was done on the calendar (`src/domain/history.ts`): each Plan row shows its total, and the details panel lists every past time with its length, notes and what to do better.
+
 `DayReflection` stores the saved answers plus the planned/actual snapshot for that date.
 
 `AppData` is the persisted document: blocks, reflections, zoom/snap settings, and sample-day flags.
@@ -40,11 +44,13 @@ Time is stored as integer minutes so 10/15/30/60 snapping stays simple. The time
 
 ## AI layer
 
-The chat sits at the bottom of the left sidebar: type a message, dictate with the mic, or start voice mode.
+The chat sits at the bottom of the left sidebar: type a message, dictate with the mic, or start voice mode. No conversation is shown: each change, answer or question appears as a notification (`src/ui/Notices.tsx`). Changes have an Undo, and questions stay up until answered or dismissed.
 
-**With a hosted model selected**, every message goes to `AiProvider.assist` (`src/ai/assistant.ts`). It sends the model the instructions, today's date and time, the events from the day before to a week ahead (each with a short id such as `e3`), the last 12 chat messages and the new message. The model replies with `{reply, actions}`, where each action adds, updates or deletes an event. `parseAssistantReply` checks every field and drops anything it can't trust, such as an unknown id or an impossible time. `applyAssistantActions` (`src/domain/assistantActions.ts`) makes the changes and records what Undo needs; each reply that changed the calendar gets its own Undo, which reverses only that reply. If the request fails, nothing changes. With Anthropic, the reply is held to `server/assistantSchema.ts` with structured output.
+**With a hosted model selected**, every message goes to `AiProvider.assist` (`src/ai/assistant.ts`). It sends the model the instructions, today's date and time, the events from the day before to a week ahead (each with a short id such as `e3`), up to the last 12 messages (kept in memory only) and the new message. The model replies with `{reply, actions}`, where each action adds, updates or deletes an event. `parseAssistantReply` checks every field and drops anything it can't trust, such as an unknown id or an impossible time. `applyAssistantActions` (`src/domain/assistantActions.ts`) makes the changes and records what Undo needs; each reply that changed the calendar gets its own notification with Undo, which reverses only that reply. If the request fails, nothing changes. With Anthropic, the reply is held to `server/assistantSchema.ts` with structured output.
 
 **With the local coach**, `src/ai/agent.ts` classifies an utterance, then the bar calls `AiProvider`:
+
+Whatever the prompt adds is a step (level 3). Its goal and milestone aren't known, so `src/domain/unknown.ts` files it under Unknown › Unknown, which disappear once empty. If a step with the same name is already in the Plan, `fileByTitle` moves it there.
 
 - `parseInput` — messy text → one planned or actual block
 - `coachUnstick` — a stuck task → a 10-minute starter and a short breakdown

@@ -1,7 +1,9 @@
-import { createBlock, findNextFreeSlot, touchBlock } from './blocks'
+import { createBlock, findNextFreeSlot, isUnfinishedPlan, touchBlock } from './blocks'
+import { todayISO } from './time'
 import { makeRoom } from './makeRoom'
 import { settleSchedule } from './fixed'
 import { childrenOf, newPlanItem, waitingOn } from './plan'
+import { addUnknownStep } from './unknown'
 import { settleMove } from './reschedule'
 import { moveItemSlots, placeSteps, planDay, planningStart, unscheduleItem, waitingSteps } from './scheduling'
 import { DAY_MINUTES, MIN_DURATION, type AppData, type BlockStatus, type PlanItem, type TimeBlock, type Track } from './types'
@@ -29,7 +31,8 @@ export type AssistantAction =
   /** Put a Plan item's waiting steps on the calendar; no start means the next free time. */
   | { kind: 'schedule'; planId: string; date: string; startMinutes?: number }
   | { kind: 'unschedule'; planId: string }
-  | { kind: 'plan_add'; title: string; parentId: string | null; durationMinutes?: number; priority?: number }
+  /** `unknown`: a step whose goal and milestone aren't known. Otherwise no parent means a new goal. */
+  | { kind: 'plan_add'; title: string; parentId: string | null; unknown?: boolean; durationMinutes?: number; priority?: number }
   | { kind: 'plan_update'; planId: string; title?: string; priority?: number; durationMinutes?: number }
   | { kind: 'plan_done'; planId: string; done: boolean }
   | { kind: 'plan_day'; date: string }
@@ -40,8 +43,9 @@ export interface AssistantUndo {
   added: string[]
   /** Blocks the turn changed or deleted, as they were before. */
   previous: TimeBlock[]
-  /** The Plan before the turn, when the turn changed it. */
+  /** The Plan before the turn and after it, when the turn changed it. */
   plan?: PlanItem[]
+  planAfter?: PlanItem[]
 }
 
 export interface AppliedChanges {
@@ -120,6 +124,10 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
     if (action.kind === 'plan_add') {
       if (action.parentId && !plan.some((item) => item.id === action.parentId)) continue
       const item = newPlanItem(plan, action.title, action.parentId, action.durationMinutes ?? 30)
+      if (action.unknown) {
+        plan = addUnknownStep(plan, { ...item, origin: 'plan' })
+        continue
+      }
       plan = [...plan, { ...item, ...(action.parentId === null && action.priority !== undefined ? { priority: action.priority } : {}) }]
       continue
     }
@@ -142,11 +150,24 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
         waiting.push({ title: plan.find((item) => item.id === action.planId)?.title ?? '', first: first.title })
         continue
       }
+      if (plan.some((item) => item.id === action.planId && item.repeat)) {
+        // Something that repeats is never finished: only today's next one is ticked (or the last one unticked).
+        const own = next.filter((block) => block.planItemId === action.planId && block.track === 'planned' && block.date === todayISO(now)).sort((a, b) => a.startMinutes - b.startMinutes)
+        const chosen = action.done ? own.find(isUnfinishedPlan) : own.findLast((block) => block.status === 'done')
+        if (chosen) {
+          remember(chosen)
+          next = next.map((block) => (block.id === chosen.id ? touchBlock(block, { status: action.done ? 'done' : 'open' }, now) : block))
+          dates.add(chosen.date)
+        }
+        continue
+      }
       plan = plan.map((item) => (item.id === action.planId ? { ...item, done: action.done } : item))
       continue
     }
     if (action.kind === 'add') {
-      const block = createBlock({ ...action.block, source: 'assistant', exact: true }, now)
+      const step: PlanItem = { ...newPlanItem(plan, action.block.title, null, action.block.durationMinutes), origin: 'calendar' }
+      const block = createBlock({ ...action.block, planItemId: step.id, source: 'assistant', exact: true }, now)
+      plan = addUnknownStep(plan, step)
       // One activity at a time, as when adding on the calendar.
       const room = makeRoom(next, block, now)
       for (const before of room.previous) remember(before)
@@ -204,7 +225,7 @@ export function applyAssistantActions(blocks: TimeBlock[], actions: AssistantAct
     blocks: next,
     plan,
     waiting,
-    undo: { added, previous: [...previous.values()], ...(plan !== startPlan ? { plan: startPlan } : {}) },
+    undo: { added, previous: [...previous.values()], ...(plan !== startPlan ? { plan: startPlan, planAfter: plan } : {}) },
     dates: [...dates],
   }
 }

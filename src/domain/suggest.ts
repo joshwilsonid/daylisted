@@ -1,7 +1,8 @@
-import { leavesOf, planStatus, waitingOn } from './plan'
+import { isUnfinishedPlan } from './blocks'
+import { childrenOf, leavesOf, planStatus, waitingOn } from './plan'
 import { pathOf } from './scheduling'
 import type { PlanItem, TimeBlock } from './types'
-import { isOnCalendar, unscheduledRoots } from './universal'
+import { calendarReady, isOnCalendar, unscheduledRoots } from './universal'
 
 /** Names an activity has before it's given one. */
 const UNNAMED = new Set(['', 'new activity', 'logged activity', 'activity'])
@@ -46,4 +47,57 @@ export function suggestUnscheduled(plan: PlanItem[], blocks: TimeBlock[], missed
     .sort((a, b) => a.rank - b.rank)
     .slice(0, limit)
     .map(({ id, title, path, missed }) => ({ id, title, path, missed }))
+}
+
+export interface RepeatSuggestion {
+  id: string
+  title: string
+  emoji?: string
+  /** "Goal › Milestone", or empty for something on its own. */
+  path: string
+  /** Its next time on the calendar, if it has one. */
+  next: TimeBlock | null
+}
+
+/**
+ * Activities that could start repeating, matching a title being typed: the one on now, then what's
+ * next on the calendar, then what's waiting in Unscheduled. Finished ones, ones that already repeat
+ * and steps waiting for an earlier one are left out.
+ */
+export function suggestRepeats(plan: PlanItem[], blocks: TimeBlock[], text: string, today: string, minute: number, limit = 6): RepeatSuggestion[] {
+  const typed = norm(text)
+  const at = (block: TimeBlock | null) => (block ? `${block.date} ${String(block.startMinutes).padStart(4, '0')}` : '9999')
+  const seen = new Set<string>()
+  return plan
+    .filter(
+      (item) =>
+        !item.repeat &&
+        !isUnnamed(item.title) &&
+        childrenOf(plan, item.id).length === 0 &&
+        calendarReady(plan, item) &&
+        planStatus(plan, blocks, item.id) !== 'done' &&
+        !waitingOn(plan, blocks, item.id),
+    )
+    .map((item) => ({ id: item.id, title: item.title, emoji: item.emoji, path: pathOf(plan, item.id).join(' › '), next: nextSlot(blocks, item.id, today, minute) }))
+    .filter((entry) => norm(`${entry.title} ${entry.path}`).includes(typed))
+    .sort((a, b) => Number(norm(b.title).includes(typed)) - Number(norm(a.title).includes(typed)) || at(a.next).localeCompare(at(b.next)))
+    .filter((entry) => {
+      const key = norm(`${entry.path} › ${entry.title}`)
+      return !seen.has(key) && seen.add(key)
+    })
+    .slice(0, limit)
+}
+
+/** The slot an activity is in now, or its next one. */
+export function nextSlot(blocks: TimeBlock[], itemId: string, today: string, minute: number): TimeBlock | null {
+  return (
+    blocks
+      .filter(
+        (block) =>
+          block.planItemId === itemId &&
+          isUnfinishedPlan(block) &&
+          (block.date > today || (block.date === today && block.startMinutes + block.durationMinutes > minute)),
+      )
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startMinutes - b.startMinutes)[0] ?? null
+  )
 }

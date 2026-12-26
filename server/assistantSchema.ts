@@ -46,6 +46,28 @@ const step = (inner?: Record<string, unknown>) => ({
   },
 })
 
+/** Insights: how to improve each activity, from the user's answers. */
+export const IMPROVE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['activities'],
+  properties: {
+    activities: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'summary', 'tips'],
+        properties: {
+          id: { type: 'string' },
+          summary: { type: 'string' },
+          tips: { type: 'array', items: { type: 'string' } },
+        },
+      },
+    },
+  },
+}
+
 /** Subtasks for the Plan tab's "Use AI": up to two levels below the activity being broken down. */
 export const BREAKDOWN_SCHEMA = {
   type: 'object',

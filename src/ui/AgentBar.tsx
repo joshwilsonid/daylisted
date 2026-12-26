@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { classifyUtterance, findPlannedTitle } from '../ai/agent'
 import type { CoachResult } from '../ai/types'
-import type { AssistantUndo } from '../domain/assistantActions'
+import type { AssistantTurn } from '../ai/assistant'
 import { formatClock, formatLongDate } from '../domain/time'
 import { formatMinutes, formatRate } from '../domain/stats'
-import type { CalendarController } from '../state/useCalendar'
+import { REPLY_KEY, type CalendarController } from '../state/useCalendar'
 import { getSpeechRecognition, speak, stopSpeaking, type SpeechRecognitionLike } from './speech'
 
 interface AgentBarProps {
@@ -17,14 +17,10 @@ interface ReflectionSession {
   index: number
 }
 
-interface ChatMessage {
-  id: number
-  role: 'user' | 'agent'
-  text: string
-  /** Set when this reply changed the calendar and can still be undone. */
-  undo?: AssistantUndo
-  undone?: boolean
-}
+/** Replies longer than this stay up until dismissed. */
+const LONG_REPLY = 120
+/** What was said lately, kept only so a hosted model can follow “move it to 3”. Never shown. */
+const KEPT_TURNS = 12
 
 export function AgentBar({ calendar }: AgentBarProps) {
   const [listening, setListening] = useState(false)
@@ -33,22 +29,23 @@ export function AgentBar({ calendar }: AgentBarProps) {
   const [busy, setBusy] = useState(false)
   const [pendingCoach, setPendingCoach] = useState<CoachResult | null>(null)
   const [reflection, setReflection] = useState<ReflectionSession | null>(null)
-  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [plusOpen, setPlusOpen] = useState(false)
   const [modelOpen, setModelOpen] = useState(false)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const finalTranscriptRef = useRef('')
   const speakRepliesRef = useRef(true)
-  const threadRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<HTMLFormElement>(null)
-  const nextId = useRef(1)
+  const turns = useRef<AssistantTurn[]>([])
+  const { dismissNotice } = calendar
 
   useEffect(() => {
     return () => {
       recognitionRef.current?.abort()
       stopSpeaking()
+      // A question can't be answered once this is gone.
+      dismissNotice(REPLY_KEY)
     }
-  }, [])
+  }, [dismissNotice])
 
   useEffect(() => {
     if (!plusOpen && !modelOpen) return
@@ -75,33 +72,23 @@ export function AgentBar({ calendar }: AgentBarProps) {
     }
   }, [plusOpen, modelOpen])
 
-  useEffect(() => {
-    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight })
-  }, [messages, pendingCoach])
-
-  function pushMessage(role: ChatMessage['role'], text: string, undo?: AssistantUndo) {
-    setMessages((current) => [...current, { id: nextId.current++, role, text, ...(undo ? { undo } : {}) }])
+  /** Say something in a notification. A question stays up until it's answered. */
+  function say(text: string, fromVoice: boolean, extra: Omit<Parameters<typeof calendar.tell>[0], 'text'> = {}) {
+    turns.current.push({ role: 'assistant', text })
+    calendar.tell({ text, stays: !extra.undo && (text.trimEnd().endsWith('?') || text.length > LONG_REPLY), ...extra })
+    speakReply(text, fromVoice)
   }
 
-  function say(text: string, fromVoice: boolean, undo?: AssistantUndo) {
-    pushMessage('agent', text, undo)
+  function speakReply(text: string, fromVoice: boolean) {
     if (fromVoice && speakRepliesRef.current) speak(text)
   }
 
-  function undoMessage(message: ChatMessage) {
-    if (!message.undo || message.undone) return
-    calendar.undoAssistant(message.undo)
-    setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, undone: true } : item)))
-  }
-
   /** Hosted model: the assistant reads the calendar and the chat, then makes the changes. */
-  async function runAssistant(text: string, fromVoice: boolean) {
+  async function runAssistant(text: string, fromVoice: boolean): Promise<boolean> {
     const assist = calendar.provider.assist?.bind(calendar.provider)
-    if (!assist) return
-    const history = messages.map((message) => ({
-      role: message.role === 'user' ? ('user' as const) : ('assistant' as const),
-      text: message.undone ? `${message.text} (the user undid this)` : message.text,
-    }))
+    if (!assist) return false
+    // Everything before this message, which is sent on its own.
+    const history = turns.current.slice(0, -1)
     let result
     try {
       result = await assist({
@@ -116,20 +103,31 @@ export function AgentBar({ calendar }: AgentBarProps) {
     } catch (caught) {
       const reason = caught instanceof Error ? caught.message : 'The request failed.'
       say(`I couldn't reach the assistant, so nothing changed. ${reason}`, fromVoice)
-      return
+      return false
     }
     const undo = calendar.applyAssistant(result.actions) ?? undefined
     let reply = result.reply || (undo ? 'Done.' : 'I didn’t change anything.')
     if (result.rejected > 0) {
       reply += ` (${result.rejected === 1 ? 'One change' : `${result.rejected} changes`} couldn’t be made.)`
     }
-    say(reply, fromVoice, undo)
+    say(
+      reply,
+      fromVoice,
+      undo
+        ? {
+            undo: () => {
+              calendar.undoAssistant(undo)
+              turns.current.push({ role: 'user', text: `(I undid this: “${reply}”)` })
+            },
+          }
+        : {},
+    )
+    return true
   }
 
   async function reflectFromMenu() {
     if (busy) return
     setBusy(true)
-    pushMessage('user', 'Reflect on today')
     try {
       await startReflection(false)
     } finally {
@@ -143,7 +141,12 @@ export function AgentBar({ calendar }: AgentBarProps) {
     setBusy(true)
     setPlusOpen(false)
     setModelOpen(false)
-    pushMessage('user', text)
+    // The message leaves the box and the last reply goes: nothing piles up.
+    setDraft('')
+    calendar.dismissNotice(REPLY_KEY)
+    turns.current = [...turns.current, { role: 'user' as const, text }].slice(-KEPT_TURNS)
+    // Put back when it didn't work, so it needn't be typed again.
+    const giveBack = () => setDraft((current) => current || text)
     try {
       if (reflection) {
         await continueReflection(text, fromVoice)
@@ -151,16 +154,17 @@ export function AgentBar({ calendar }: AgentBarProps) {
       }
 
       if (calendar.provider.assist) {
-        await runAssistant(text, fromVoice)
+        if (!(await runAssistant(text, fromVoice))) giveBack()
         return
       }
 
       const intent = classifyUtterance(text)
 
       if (pendingCoach && intent.type === 'confirm') {
-        calendar.addCoachStarter(pendingCoach)
+        const added = `Added a 10-minute starter: ${pendingCoach.starterTitle}.`
+        calendar.addCoachStarter(pendingCoach, added)
         setPendingCoach(null)
-        say(`Added a 10-minute starter: ${pendingCoach.starterTitle}`, fromVoice)
+        speakReply(added, fromVoice)
         return
       }
 
@@ -193,8 +197,15 @@ export function AgentBar({ calendar }: AgentBarProps) {
         })
         setPendingCoach(result)
         say(
-          `Start with this for 10 minutes: ${result.starterTitle}. Say yes to add it around ${formatClock(result.startMinutes)}.`,
+          `Start with this for 10 minutes: ${result.starterTitle}. Add it around ${formatClock(result.startMinutes)}?`,
           fromVoice,
+          {
+            choices: [
+              { label: 'Add starter', run: () => void answer.current('yes', false) },
+              { label: 'Not now', run: () => void answer.current('cancel', false) },
+            ],
+            onClose: () => setPendingCoach(null),
+          },
         )
         return
       }
@@ -208,10 +219,16 @@ export function AgentBar({ calendar }: AgentBarProps) {
         const block = planned.find((item) => item.title === match)
         if (!block) {
           say(`I could not find an activity called ${intent.title}.`, fromVoice)
+          giveBack()
           return
         }
-        calendar.setStatus(block.id, 'done')
-        say(`Marked ${block.title} done.`, fromVoice)
+        if (block.status === 'done') {
+          say(`“${block.title}” is already done.`, fromVoice)
+          return
+        }
+        // The calendar tells it, with an Undo, or says why it has to wait.
+        const marked = `Marked “${block.title}” done.`
+        if (calendar.setStatus(block.id, 'done', marked)) speakReply(marked, fromVoice)
         return
       }
 
@@ -225,30 +242,41 @@ export function AgentBar({ calendar }: AgentBarProps) {
       })
       if (!parsed.ok || !parsed.draft) {
         say(parsed.error ?? 'I could not turn that into an activity.', fromVoice)
+        giveBack()
         return
       }
       const onDay = parsed.draft.date && parsed.draft.date !== calendar.date ? ` on ${formatLongDate(parsed.draft.date)}` : ''
-      calendar.applyParsedDraft(parsed.draft)
       const when = `${formatClock(parsed.draft.startMinutes)}${onDay}`
-      say(
+      const said =
         parsed.draft.track === 'actual'
           ? `Logged ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title}, ending around ${formatClock(parsed.draft.startMinutes + parsed.draft.durationMinutes)}${onDay}.`
-          : `Planned ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title} at ${when}.`,
-        fromVoice,
-      )
+          : `Planned ${parsed.draft.durationMinutes} minutes of ${parsed.draft.title} at ${when}.`
+      // The calendar tells it, with an Undo.
+      calendar.applyParsedDraft(parsed.draft, said)
+      speakReply(said, fromVoice)
     } catch (caught) {
       say(caught instanceof Error ? caught.message : 'Something went wrong.', fromVoice)
+      giveBack()
     } finally {
       setBusy(false)
-      setDraft('')
     }
+  }
+
+  // The buttons in a notification outlive the render that made them.
+  const answer = useRef(handleUtterance)
+  useEffect(() => {
+    answer.current = handleUtterance
+  })
+
+  function ask(text: string, fromVoice: boolean) {
+    say(text, fromVoice, { stays: true, onClose: () => setReflection(null) })
   }
 
   async function startReflection(fromVoice: boolean) {
     const questions = await calendar.provider.reflectionQuestions(calendar.summary)
     setReflection({ questions, answers: [], index: 0 })
     const summary = calendar.summary
-    say(
+    ask(
       `Today you planned ${formatMinutes(summary.plannedMinutes)} and logged ${formatMinutes(summary.actualMinutes)}, with ${formatRate(summary.completionRate)} completion. ${questions[0]}`,
       fromVoice,
     )
@@ -271,11 +299,11 @@ export function AgentBar({ calendar }: AgentBarProps) {
         })),
       )
       setReflection(null)
-      say('Reflection saved for this date.', fromVoice)
+      speakReply('Reflection saved for this date.', fromVoice)
       return
     }
     setReflection({ ...reflection, answers, index: nextIndex })
-    say(reflection.questions[nextIndex] ?? 'Anything else?', fromVoice)
+    ask(reflection.questions[nextIndex] ?? 'Anything else?', fromVoice)
   }
 
   function startRecognition(mode: 'dictate' | 'voice') {
@@ -345,64 +373,9 @@ export function AgentBar({ calendar }: AgentBarProps) {
     }
   }
 
-  const latestAgent = [...messages].reverse().find((message) => message.role === 'agent')
-
   return (
     <div className="pt-3" data-testid="agent-bar">
       <div className="flex flex-col gap-2">
-        {/* The conversation shows above the composer once there is one; nothing until then. */}
-        <div
-          ref={threadRef}
-          className={`timeline-scroll ${messages.length ? 'flex' : 'hidden'} max-h-60 min-h-12 flex-col gap-1.5 overflow-auto rounded-2xl border border-line bg-surface px-3 py-2`}
-          data-testid="agent-thread"
-        >
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <p
-                  className={`max-w-[85%] cursor-text select-text rounded-2xl px-3 py-1.5 text-sm leading-5 ${
-                    message.role === 'user' ? 'bg-ink text-surface' : 'bg-paper text-ink'
-                  }`}
-                  data-testid={message.role === 'agent' && message.id === latestAgent?.id ? 'agent-reply' : undefined}
-                >
-                  {message.text}
-                </p>
-                {message.undo ? (
-                  <button
-                    type="button"
-                    className="ml-1.5 self-end rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:bg-raised hover:text-ink disabled:opacity-50 disabled:hover:bg-transparent"
-                    onClick={() => undoMessage(message)}
-                    disabled={message.undone}
-                    data-testid="agent-undo"
-                  >
-                    {message.undone ? 'Undone' : 'Undo'}
-                  </button>
-                ) : null}
-              </div>
-            ))}
-            {pendingCoach ? (
-              <div className="mt-1 flex gap-2">
-                <button
-                  type="button"
-                  className="rounded-full bg-ink px-3 py-1 text-xs text-surface"
-                  onClick={() => void handleUtterance('yes', false)}
-                  data-testid="agent-confirm"
-                >
-                  Add starter
-                </button>
-                <button
-                  type="button"
-                  className="rounded-full border border-line px-3 py-1 text-xs"
-                  onClick={() => void handleUtterance('cancel', false)}
-                >
-                  Not now
-                </button>
-              </div>
-            ) : null}
-        </div>
-
         <form
           ref={composerRef}
           onSubmit={onSubmit}
@@ -412,13 +385,15 @@ export function AgentBar({ calendar }: AgentBarProps) {
             id="nl-input"
             data-testid="nl-input"
             rows={1}
-            className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[15px] leading-6 text-ink outline-none placeholder:text-muted"
+            className="mb-3 max-h-24 min-h-7 w-full resize-none bg-transparent text-[15px] leading-6 text-ink outline-none! placeholder:text-muted"
             placeholder={
               listening || dictating
                 ? 'Listening…'
                 : busy
                   ? 'Working…'
-                  : 'Plan, log, or get unstuck'
+                  : reflection
+                    ? 'Your answer'
+                    : 'Plan, log, or get unstuck'
             }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}

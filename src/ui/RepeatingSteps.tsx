@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { titleEmojis } from '../domain/emoji'
+import { emojisFor } from '../domain/emoji'
 import { pathOf } from '../domain/scheduling'
+import { historyByItem, minutesSpent } from '../domain/history'
+import { repeatProgress } from '../domain/repeat'
 import { describeRecurrence } from '../domain/tasks'
 import { addDaysISO, formatLength, formatShortDate, minutesToTimeInput, shortClock, timeInputToMinutes } from '../domain/time'
 import type { PlanItem, TimeBlock } from '../domain/types'
@@ -28,6 +30,7 @@ export function RepeatingSteps({ calendar }: { calendar: CalendarController }) {
     .filter((item) => item.repeat)
     .map((item) => ({ item, next: nextOf(item) }))
     .sort((a, b) => (a.next?.date ?? '9').localeCompare(b.next?.date ?? '9') || (a.next?.startMinutes ?? 0) - (b.next?.startMinutes ?? 0))
+  const history = historyByItem(calendar.data.blocks, plan)
   const dayName = (date: string) => (date === today ? 'Today' : date === addDaysISO(today, 1) ? 'Tomorrow' : formatShortDate(date))
 
   return (
@@ -43,6 +46,8 @@ export function RepeatingSteps({ calendar }: { calendar: CalendarController }) {
           const rule = item.repeat!
           const path = pathOf(plan, item.id).join(' › ')
           const open = openId === item.id
+          const spent = minutesSpent(history.get(item.id) ?? [])
+          const { day, week } = repeatProgress(calendar.data.blocks, item, today)
           return (
             <li key={item.id} className="border-t border-line" data-testid={`repeating-${item.title}`}>
               <button
@@ -54,13 +59,18 @@ export function RepeatingSteps({ calendar }: { calendar: CalendarController }) {
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: goalColor(plan, item.id) ?? '#7986cb' }} aria-hidden />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm">
-                    {titleEmojis(item.title)} {item.title}
+                    {emojisFor(item.title, item.emoji)} {item.title}
                   </span>
                   <span className="block truncate text-xs text-muted">
                     ↻ {describeRecurrence(rule.rule, rule.startDate)}
-                    {next ? ` · ${shortClock(next.startMinutes)}, ${formatLength(next.durationMinutes)}` : ''}
+                    {next ? ` · ${(rule.rule.times ?? [next.startMinutes]).map(shortClock).join(', ')} · ${formatLength(next.durationMinutes)}` : ''}
                     {path ? ` · ${path}` : ''}
                   </span>
+                  {week.of || spent ? (
+                    <span className="block truncate text-xs text-muted tabular-nums" data-testid="repeat-progress">
+                      {[day.of ? `Today ${day.done}/${day.of}` : '', week.of ? `This week ${week.done}/${week.of}` : '', spent ? `${formatLength(spent)} spent` : ''].filter(Boolean).join(' · ')}
+                    </span>
+                  ) : null}
                 </span>
                 {next ? <span className="shrink-0 text-xs text-muted">Next: {dayName(next.date)}</span> : null}
               </button>
@@ -68,10 +78,11 @@ export function RepeatingSteps({ calendar }: { calendar: CalendarController }) {
                 <div className="bg-raised/50 px-5 pt-1 pb-4 text-sm" data-testid="repeating-edit">
                   {next ? (
                     <div className="flex flex-wrap items-end gap-3">
-                      <label className="text-xs text-muted">
+                      {/* Several times a day have their own times below. */}
+                      {rule.rule.times ? null : <label className="text-xs text-muted">
                         Start
                         <StartTime key={next.startMinutes} value={next.startMinutes} onSave={(startMinutes) => calendar.changePlanRepeats(item.id, { startMinutes })} />
-                      </label>
+                      </label>}
                       <label className="text-xs text-muted">
                         Length
                         <select

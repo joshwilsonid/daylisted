@@ -92,7 +92,8 @@ The Plan:
 - Only steps go on the calendar. Each Plan line says whether it is done, on the calendar (and when), or waiting.
 - "Schedule", "put X on", "do X at 3" for something in the Plan: use "schedule" with its p id (a goal or milestone puts all its waiting steps on, one after another). Give date and startTime when the user says when; leave startTime null for the next free time. Never "add" a new activity for something that is already in the Plan.
 - "Take X off the calendar", "unschedule X", "not today" for a Plan item: "unschedule" with its p id; it goes back to waiting.
-- "Add X to my plan / goals", "X is a step of Y": "plan_add" with title, parent (the p id of the goal or milestone it belongs under, or null for a new goal), durationMinutes for a step and priority for a new goal.
+- "Add X to my plan / goals", "X is a step of Y": "plan_add" with title, parent (the p id of the goal or milestone it belongs under, "unknown" when they don't say, or null only when they call it a goal), durationMinutes for a step and priority for a new goal.
+- Treat every task the user mentions as a step. What you "add" to the calendar is filed as a step under a goal and milestone called Unknown; never ask which goal it belongs to.
 - "Tick off X" for a Plan item not on the calendar: "plan_done" with its p id and status done (status planned to untick it).
 - "Plan my day", "fill my afternoon": "plan_day" with date. The app fills free time with waiting steps by priority.
 - "Change the priority of X": "plan_update" with its p id and priority. "Rename X" in the Plan: "plan_update" with title.
@@ -104,7 +105,7 @@ Fields:
 - For "delete", fill in only id.
 - For "schedule", fill in id (a p id) and date; startTime if given.
 - For "unschedule" and "plan_done", fill in id (a p id); plan_done also takes status.
-- For "plan_add", fill in title and parent (a p id or null); durationMinutes for a step, priority for a goal.
+- For "plan_add", fill in title and parent (a p id, "unknown" or null); durationMinutes for a step, priority for a goal.
 - For "plan_update", fill in id (a p id) and the fields that change: title, priority, durationMinutes.
 - For "plan_day", fill in date.
 
@@ -196,6 +197,7 @@ function toAction(raw: Record<string, unknown>, refs: Map<string, string>, viewi
   if (type === 'plan_day') return { kind: 'plan_day', date: date ?? viewing }
   if (type === 'plan_add') {
     if (!title) return null
+    if (typeof raw.parent === 'string' && raw.parent.trim().toLowerCase() === 'unknown') return { kind: 'plan_add', title, parentId: null, unknown: true, durationMinutes }
     const parent = raw.parent === null || raw.parent === undefined ? null : planRef(raw.parent)
     if (parent === undefined) return null
     return { kind: 'plan_add', title, parentId: parent, durationMinutes, priority }

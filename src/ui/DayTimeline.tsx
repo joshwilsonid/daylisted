@@ -705,6 +705,7 @@ export function DayTimeline({ calendar, onOpenTasks }: DayTimelineProps) {
                   block={drawn}
                   parents={parentsOf(block)}
                   goal={goalColor(calendar.plan, block.planItemId)}
+                  emoji={calendar.plan.find((item) => item.id === block.planItemId)?.emoji}
                   waitsFor={block.planItemId && block.status === 'open' ? waitingOn(calendar.plan, calendar.data.blocks, block.planItemId)?.title : undefined}
                   past={calendar.date < calendar.today || (isToday && block.startMinutes + block.durationMinutes <= calendar.currentMinutes)}
                   top={(block.startMinutes + (drag?.group?.ids.includes(block.id) ? groupDelta : 0)) * pxPerMinute}

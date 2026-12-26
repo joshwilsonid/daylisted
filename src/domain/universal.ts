@@ -106,12 +106,12 @@ export function syncUniversal(data: AppData): AppData {
 
   // 3. A calendar-made item with nothing left on the calendar was deleted there: remove it.
   const linked = new Set(blocks.map((block) => block.planItemId).filter(Boolean))
-  const orphans = plan.filter(
-    (item) => item.origin === 'calendar' && !linked.has(item.id) && childrenOf(plan, item.id).length === 0,
-  )
-  if (orphans.length) {
-    const gone = new Set(orphans.map((item) => item.id))
-    plan = plan.filter((item) => !gone.has(item.id))
+  //    Again for what it was in, as an Unknown goal and milestone go once they're empty.
+  for (;;) {
+    const parents = new Set(plan.map((item) => item.parentId))
+    const kept = plan.filter((item) => item.origin !== 'calendar' || linked.has(item.id) || parents.has(item.id))
+    if (kept.length === plan.length) break
+    plan = kept
     changed = true
   }
 
@@ -136,6 +136,7 @@ export function syncUniversal(data: AppData): AppData {
         done: false,
         createdAt: new Date().toISOString(),
         origin: 'plan',
+        ...(item.emoji === undefined ? {} : { emoji: item.emoji }),
       }
       plan = [...plan, step]
       parentId = step.id
